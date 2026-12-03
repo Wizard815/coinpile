@@ -1282,7 +1282,13 @@ const SERVERS = [["ollama", "Ollama (on this machine)", "openai", "http://host.d
 const looksCloud = (url) => { try { const u = new URL(url); return !(["localhost", "host.docker.internal"].includes(u.hostname) || /\.(local|lan|internal)$/.test(u.hostname) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(u.hostname) || !u.hostname.includes(".")); } catch { return false; } };
 const blank = () => ({ server: "ollama", kind: "openai", base_url: SERVERS[0][3], model: "", models: null, tools: true, allow_cloud: false, context_tokens: 8192, api_key: "" });
 async function tabModels(root, rerender) {
-  const [pv, cfg] = await Promise.all([api("/api/agent/providers"), api("/api/settings")]);
+  const [pv, cfg, mc] = await Promise.all([api("/api/agent/providers"), api("/api/settings"), api("/api/model-calls").catch(() => null)]);
+  if (mc) add(root, h("div", { class: "panel" }, h("div", { class: "bar" }, h("h3", { id: "mc-title" }, "Model calls"),
+      h("button", { class: mc.on ? "btn" : "btn danger", role: "switch", "aria-checked": String(mc.on), "aria-labelledby": "mc-title", style: "min-height:44px;min-width:72px", disabled: mc.forced_off,
+        onclick: async () => { try { await api("/api/model-calls", send("PUT", { on: !mc.on })); toast(mc.on ? "Model calls are off" : "Model calls are on"); rerender(); } catch (err) { fail(err); } } }, mc.on ? "On" : "Off")),
+    h("p", { class: "muted small", role: "status" }, mc.forced_off ? "Off for everyone: COINPILE_MODEL_CALLS=off is set on the container."
+      : mc.on ? "On: the agent, AI categories and the trader may call your models. Off stops all of them at once without stopping Coinpile, and stays off after a restart."
+      : "Off: nothing goes to a model. The agent, AI categories and the trader wait until you turn it back on; everything else keeps working.")));
   add(root, h("div", { class: "panel" }, h("h3", {}, "Web search (SearXNG)"),
     h("p", { class: "muted small" }, "Lets the agent look up current prices, interest rates, house prices in an area, limits and rules. Searches go to your own SearXNG, never with your personal details (names, balances, account numbers are refused)."),
     h("div", { class: "url" }, h("input", { id: "sx-url", type: "url", value: cfg.searx_url || "", placeholder: "http://192.168.1.20:8080 or http://searxng:8080" }),

@@ -5,6 +5,7 @@ import ast
 import ipaddress
 import json
 import operator
+import os
 import queue
 import re
 import threading
@@ -847,6 +848,18 @@ class ModelError(Exception):
     """The model server answered, but not with something a chat can continue from."""
 
 
+class ModelsOff(ModelError):
+    """Model calls are switched off: nothing was sent."""
+
+
+MODELS_OFF = "Model calls are switched off (Settings, Models: Model calls), so nothing was sent to a model"
+
+
+def models_on(db) -> bool:
+    """The Model calls switch: the person's own (saved in their settings), and COINPILE_MODEL_CALLS=off for the whole container."""
+    return os.environ.get("COINPILE_MODEL_CALLS", "").strip().lower() != "off" and cfg.get(db, "model_calls") != "off"
+
+
 def _text(content) -> str:
     """A reply's text: plain, or (some servers) a list of parts."""
     if isinstance(content, list):
@@ -1181,6 +1194,8 @@ def run_chat(ctx, prov: dict, key: str, history: list[dict], max_steps: int = 8,
              on_event=None) -> dict:
     """on_event, when given, hears the answer as it is written: {"type": "text", "text": piece}, {"type": "tool", "name": ...} when the text so far
     was the model working towards a tool call (not the answer), and {"type": "redo"} when the answer is sent back to have its figures checked."""
+    if not models_on(ctx.store):
+        raise ModelsOff(MODELS_OFF)
     tools = build_tools(ctx, chat_id, peer_data=is_local(prov.get("base_url") or ""))
     by_name = {n: f for n, _, _, f in tools}
     system = system_prompt(ctx.name, ctx.today())
@@ -1371,6 +1386,21 @@ def register(app, ctx):
         auth(request)
         return [{**p, "local": is_local(p["base_url"])} for p in PRESETS]
 
+    @app.get("/api/model-calls")
+    def model_calls(request: Request):
+        auth(request)
+        forced = os.environ.get("COINPILE_MODEL_CALLS", "").strip().lower() == "off"
+        return {"on": models_on(store), "forced_off": forced}
+
+    @app.put("/api/model-calls")
+    def model_calls_set(request: Request, body: dict):
+        auth(request)
+        on = body.get("on") if isinstance(body, dict) else None
+        if not isinstance(on, bool):
+            raise HTTPException(422, 'send {"on": true} or {"on": false}')
+        cfg.put(store, "model_calls", "on" if on else "off")
+        return model_calls(request)
+
     @app.get("/api/agent/providers")
     def providers(request: Request):
         auth(request)
@@ -1471,6 +1501,8 @@ def register(app, ctx):
     def model_errors(row, fn):
         try:
             return fn()
+        except ModelsOff as e:
+            raise HTTPException(503, f"{e}.")
         except httpx.HTTPStatusError as e:
             raise HTTPException(502, f"model server answered {e.response.status_code}")
         except httpx.HTTPError as e:
@@ -1593,6 +1625,8 @@ def register(app, ctx):
         text = "\n".join(f"{r['role'].upper()}: {r['content']}" for r in for_model(old, local))
         prompt = ("Summarize this conversation so you can continue it later. Keep every number, name, decision and open question. Under 250 words.\n\n"
                   + (f"Earlier summary:\n{earlier}\n\n" if earlier else "") + text)
+        if not models_on(store):
+            raise ModelsOff(MODELS_OFF)
         call = _call_anthropic if prov["kind"] == "anthropic" else _call_openai
         with netguard.client(ctx.llm_transport, timeout=CHAT_TIMEOUT) as http:
             out = call(http, prov, key, "You write concise, faithful conversation summaries.", [{"role": "user", "content": prompt}], None)

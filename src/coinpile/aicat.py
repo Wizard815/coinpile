@@ -148,6 +148,9 @@ def run(db, transport=None, only_new: bool = False) -> dict:
             c.execute("UPDATE transactions SET ai_seen=1")
         cfg.set_value(db, "ai_categorize_since", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         return {"asked": 0, "set": 0, "calls": 0, "note": "from now on new transactions are looked at; use Re-run on all for the history"}
+    from coinpile.agent import models_on
+    if not models_on(db):
+        return {"skipped": "model calls are switched off (Settings, Models)"}
     p = provider(db)
     if not p:
         return {"skipped": "no model to ask (add one in Settings, Models; a cloud one needs 'allow cloud')"}

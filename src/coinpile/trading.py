@@ -519,6 +519,9 @@ class Engine:
         return {"session": sid, "status": status, "summary": summary, "orders": orders}
 
     def _analysis(self, sym: str, book: dict, guidance: str, cache: dict) -> dict:
+        from coinpile.agent import models_on
+        if sym not in cache and not models_on(self.db):
+            cache[sym] = {"symbol": sym, "rating": "", "error": "model calls are switched off (Settings, Models)"}
         if sym not in cache:
             try:
                 cache[sym] = self.trader.analyze(sym, book, guidance)

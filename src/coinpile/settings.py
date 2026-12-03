@@ -30,6 +30,7 @@ SPEC = {
     "ff_send_goals": ("onoff", False, ""), "ff_send_piggies": ("onoff", False, ""), "ff_send_bills": ("onoff", False, ""), "ff_send_categories": ("onoff", False, ""), "ff_send_accounts": ("onoff", False, ""), "ff_last_refresh": ("str", False, ""), "ff_last_full": ("str", False, ""), "ff_last_error": ("str", False, ""),
     "ai_categorize": ("onoff", False, ""), "ai_categorize_auto": ("onoff", False, ""),     # AI guesses for transactions no rule could place (costs model calls; off by default)
     "ai_categorize_since": ("str", False, ""),
+    "model_calls": ("onoff", False, ""),          # the Model calls switch: off stops every model call for this person (chat, AI categories, trader)
     "nw_without_loans": ("onoff", False, ""),
     "searx_insecure": ("onoff", False, ""),       # trust the SearXNG server's own (self-signed) certificate     # show net worth twice: with loans and without them
     "currency": ("str", False, ""),            # the primary currency of the person's Firefly III (every total is in it), as last read

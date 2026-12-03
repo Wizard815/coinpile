@@ -210,6 +210,14 @@ guess shows in Coinpile and lasts until a category is set in Firefly III. The mo
 model is used only if you ticked "allow cloud" on it. **Re-run on all** asks about everything still on Misc/Income;
 **Auto-categorize new entries** asks only about payments that just arrived, after each read from Firefly III (at most 80 a time).
 
+## Switching model calls off
+
+Settings → Models → **Model calls** stops every model call for you (the agent, chat compaction, AI categories, the trader's analyses)
+without stopping Coinpile. Nothing is sent, local or cloud; the rest of Coinpile keeps working. It is saved in your own settings, so it
+stays off after a restart. API: `GET /api/model-calls`, `PUT` with `{"on": false}`. `COINPILE_MODEL_CALLS=off` on the container
+switches model calls off for everyone (the switch then shows Off and can't be turned on). Argos never sees a cloud model you added
+directly, so this switch is the only way to stop that one.
+
 ## Sign in
 
 Coinpile has no passwords of its own: you sign in with your Firefly III account. Every Firefly III user on that Firefly III gets their own Coinpile, kept apart.
@@ -405,6 +413,7 @@ places no orders, and orders waiting for you can only be approved while it's ope
 | `CONNECTOR_URL` | default Plaid connector address for everyone's Banks settings |
 | `REFRESH_MINUTES` | default: read Firefly III every 10 minutes (each person can change it) |
 | `DATA_DIR` | default `/data` |
+| `COINPILE_MODEL_CALLS` | `off` stops every model call for everyone (each person also has their own Model calls switch) |
 | `RH_AGENT_URL`, `RH_LIVE_URL`, `CONNECTOR_SECRET` | the optional Robinhood connector containers |
 | `TRADER_URL` | the trader container (TradingAgents), for the Trading tab; it uses `CONNECTOR_SECRET` |
 | `RH_OWNER` | the Firefly III email of the one person those Robinhood connectors belong to (nobody else sees them; without it, nobody does) |

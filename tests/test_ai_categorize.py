@@ -185,3 +185,27 @@ def test_a_merchant_placed_before_gets_the_same_category_without_asking_again(tm
     assert len(log) == n and out["ai_categorize"]["calls"] == 0           # no model call
     assert out["ai_categorize"]["set"] == 1
     assert [t["category"] for t in c.get("/api/transactions", params={"q": "brightmart supercenter", "limit": 50}).json()["items"]] == ["Groceries", "Groceries"]
+
+
+def test_model_calls_switch_stops_every_model_call_and_is_saved(tmp_path):
+    c, ff, log = rig(tmp_path)
+    c.put("/api/settings", json={"ai_categorize": "on"})
+    assert c.get("/api/model-calls").json() == {"on": True, "forced_off": False}
+    assert c.put("/api/model-calls", json={"on": False}).json()["on"] is False
+    r = c.post("/api/categories/recategorize").json()
+    assert "off" in r["ai"]["skipped"] and log == []
+    chat = c.post("/api/agent/chat", json={"messages": [{"role": "user", "content": "how much did I spend?"}]})
+    assert chat.status_code == 503 and "switched off" in chat.json()["detail"] and log == []
+    assert c.get("/api/settings").json()["model_calls"] == "off"          # saved in the person's own settings, so a restart keeps it
+    assert c.put("/api/model-calls", json={"on": True}).json()["on"] is True
+    c.post("/api/categories/recategorize")
+    assert log, "back on: the model is asked again"
+
+
+def test_model_calls_env_switches_off_the_whole_container(tmp_path, monkeypatch):
+    c, ff, log = rig(tmp_path)
+    c.put("/api/settings", json={"ai_categorize": "on"})
+    monkeypatch.setenv("COINPILE_MODEL_CALLS", "off")
+    assert c.get("/api/model-calls").json() == {"on": False, "forced_off": True}
+    c.post("/api/categories/recategorize")
+    assert log == []
