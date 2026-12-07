@@ -110,7 +110,7 @@ def ai_categorize(db, prov: dict, key: str, transactions: list[dict], transport=
             batch = ask[i:i + BATCH]
             system, user = _prompt(cats, [ts[0] for ts in batch])
             calls += 1
-            reply = call(http, prov, key, system, [{"role": "user", "content": user}], None)
+            reply = call(http, prov, key, system, [{"role": "user", "content": user}], None, background=True)   # a batch nobody waits on
             got = _answer(reply.get("content") or "")
             for n, ts in enumerate(batch, 1):
                 v = got.get(str(n))

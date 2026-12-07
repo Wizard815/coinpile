@@ -883,7 +883,19 @@ def _sse(r):
             yield ev
 
 
-def _call_openai(http, prov, key, system, messages, tools, on_text=None):
+def model_headers(prov: dict, key: str | None, background: bool = False) -> dict:
+    """Headers for an OpenAI-compatible call. A server on the home network (Argos) is told the app's name, so it shows
+    Coinpile's usage and applies its rules to it alone, and, for work nobody is waiting on, X-Argos-Priority: low: Argos's
+    scheduler then never unloads another app's model for it. Cloud providers are told nothing extra."""
+    hdr = {"Authorization": f"Bearer {key}"} if key else {}
+    if is_local(prov.get("base_url") or ""):
+        hdr["X-Argos-App"] = "coinpile"
+        if background:
+            hdr["X-Argos-Priority"] = "low"
+    return hdr
+
+
+def _call_openai(http, prov, key, system, messages, tools, on_text=None, background=False):
     msgs = [{"role": "system", "content": system}]
     for m in messages:
         if m["role"] == "assistant" and m.get("tool_calls"):
@@ -895,7 +907,7 @@ def _call_openai(http, prov, key, system, messages, tools, on_text=None):
     body = {"model": prov["model"], "messages": msgs, "temperature": 0.2}
     if tools:
         body["tools"] = [{"type": "function", "function": {"name": n, "description": d, "parameters": s}} for n, d, s, _ in tools]
-    url, hdr = prov["base_url"].rstrip("/") + "/chat/completions", ({"Authorization": f"Bearer {key}"} if key else {})
+    url, hdr = prov["base_url"].rstrip("/") + "/chat/completions", model_headers(prov, key, background)
     if on_text:
         with http.stream("POST", url, json={**body, "stream": True}, headers=hdr) as r:
             if r.status_code >= 400:
@@ -962,7 +974,7 @@ def _openai_stream(r, on_text) -> dict:
     return {"content": "".join(text), "tool_calls": calls}
 
 
-def _call_anthropic(http, prov, key, system, messages, tools, on_text=None):
+def _call_anthropic(http, prov, key, system, messages, tools, on_text=None, background=False):
     msgs, pending = [], []
     for m in messages:
         if m["role"] == "tool":

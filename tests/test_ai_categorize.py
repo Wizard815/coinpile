@@ -209,3 +209,12 @@ def test_model_calls_env_switches_off_the_whole_container(tmp_path, monkeypatch)
     assert c.get("/api/model-calls").json() == {"on": False, "forced_off": True}
     c.post("/api/categories/recategorize")
     assert log == []
+
+
+def test_model_headers_name_coinpile_to_a_home_server_only():
+    """Argos's scheduler: a home server learns the app's name, and a batch nobody waits on asks for low priority. A cloud provider is told nothing extra."""
+    from coinpile.agent import model_headers
+    home, cloud = {"base_url": "http://127.0.0.1:8080/v1"}, {"base_url": "https://api.example-ai.com/v1"}
+    assert model_headers(home, "k") == {"Authorization": "Bearer k", "X-Argos-App": "coinpile"}
+    assert model_headers(home, None, background=True) == {"X-Argos-App": "coinpile", "X-Argos-Priority": "low"}
+    assert model_headers(cloud, "k", background=True) == {"Authorization": "Bearer k"}

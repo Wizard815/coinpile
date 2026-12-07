@@ -253,6 +253,10 @@ Settings, Agent models: add a model. A local one (Ollama, LM Studio, llama.cpp: 
 In the homelab, pick the **Argos** preset (`http://argos:8080/v1`, the model hub on the shared `ai_net` network) and change the model to one
 Argos serves; every call then shows up in Argos' metrics and captures. The example compose file joins `ai_net`; if Coinpile is not on it, use
 the Unraid box's address instead, e.g. `http://192.168.20.5:8080/v1`.
+Calls to a server on your own network send `X-Argos-App: coinpile`, so Argos shows Coinpile's usage and applies its rules to it alone.
+AI categories (a batch nobody waits on) also send `X-Argos-Priority: low`: Argos never unloads another app's model for them, they wait for
+room. Chat sends no priority, and cloud providers get neither header. See Argos's
+[apps and the scheduler](https://github.com/Wizard815/argos/blob/main/docs/kb/guides/routing/apps-and-the-scheduler.md).
 
 The agent sees what every page shows, through the same code the pages use, so its numbers always match the screens. Firefly III is the main record:
 
