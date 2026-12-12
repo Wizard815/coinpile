@@ -290,17 +290,57 @@ const barList = (rows, fmt = usd) => { const top = Math.max(...rows.map((r) => r
 const alertRow = (a) => h("div", { class: "alert " + a.severity }, h("b", {}, a.title), a.detail ? h("span", { class: "muted small" }, " " + a.detail) : null,
   a.kind === "matured_idle" && a.key ? h("div", { style: "margin-top:6px" }, h("button", { class: "btn sm", onclick: async () => { try { await api("/api/alerts/dismiss", send("POST", { key: a.key })); toast("Marked handled"); render(); } catch (e) { fail(e); } } }, "Handled, stop reminding me")) : null);
 const evRow = (e) => h("div", { class: "ev" }, h("span", { class: "when" }, ago(e.ts)), h("span", {}, e.title.replace(/ [+−-]\$[\d,.]+$/, "")), h("span", { class: "num " + (e.amount > 0 ? "pos" : e.amount < 0 ? "neg" : "") }, e.amount == null ? "" : usd(e.amount, true)));
+// A line chart over time. Points are spaced by their dates (a gap of a month looks like a month), with a few dates along the bottom
+// and a readout that follows the pointer (or the arrow keys). Points whose x is not a date fall back to even spacing.
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const tDay = (s) => { const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(s)); return m ? Date.UTC(+m[1], +m[2] - 1, +(m[3] || 1)) : NaN; };
+const dateLabel = (s, long) => { const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(s)); if (!m) return String(s); const mo = MON[+m[2] - 1]; return !m[3] ? `${mo} ${m[1].slice(2)}` : long ? `${mo} ${+m[3]}, ${m[1]}` : `${mo} ${+m[3]}`; };
+const shortMoney = (v) => (v < 0 ? "−" : "") + (Math.abs(v) >= 1e6 ? "$" + (Math.abs(v) / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1000 ? "$" + Math.round(Math.abs(v) / 1000) + "k" : "$" + Math.round(Math.abs(v)));
 function spark(points, w = 560, ht = 120, key = "net_worth", xkey = "date", key2 = null) {
   if (points.length < 2) return h("p", { class: "muted small" }, "Needs a few days of balance snapshots.");
-  const ys = points.map((p) => p[key]), all = key2 ? ys.concat(points.map((p) => p[key2] ?? p[key])) : ys, lo = Math.min(...all), hi = Math.max(...all), pad = 34, span = hi - lo || 1;
-  const X = (i) => pad + (i * (w - pad - 8)) / (points.length - 1), Y = (v) => ht - 18 - ((v - lo) / span) * (ht - 34);
+  const ys = points.map((p) => p[key]), all = key2 ? ys.concat(points.map((p) => p[key2] ?? p[key])) : ys, lo = Math.min(...all), hi = Math.max(...all), pad = 40, right = 8, span = hi - lo || 1;
+  const ts = points.map((p) => tDay(p[xkey])), byTime = ts.every((t, i) => !isNaN(t) && (!i || t >= ts[i - 1])) && ts.at(-1) > ts[0];
+  const t0 = ts[0], tspan = ts.at(-1) - ts[0], years = new Set(points.map((p) => String(p[xkey]).slice(0, 4))).size > 1;
+  const X = (i) => pad + (byTime ? (ts[i] - t0) / tspan : i / (points.length - 1)) * (w - pad - right), Y = (v) => ht - 18 - ((v - lo) / span) * (ht - 34);
   const line = points.map((p, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(p[key]).toFixed(1)).join("");
   const ns = "http://www.w3.org/2000/svg", mk = (t, a) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
-  const svg = mk("svg", { viewBox: `0 0 ${w} ${ht}`, width: "100%", role: "img", "aria-label": "History" });
-  for (const v of [lo, hi]) { svg.append(mk("line", { x1: pad, x2: w - 8, y1: Y(v), y2: Y(v), stroke: "var(--line)", "stroke-dasharray": "3 4" })); const t = mk("text", { x: 0, y: Y(v) + 4 }); t.textContent = Math.abs(v) >= 1000 ? "$" + Math.round(v / 1000) + "k" : "$" + Math.round(v); svg.append(t); }
+  const first = points[0], last = points.at(-1);
+  const svg = mk("svg", { viewBox: `0 0 ${w} ${ht}`, width: "100%", role: "img", tabindex: "0", "aria-label": `History from ${dateLabel(first[xkey], true)} (${usd(first[key])}) to ${dateLabel(last[xkey], true)} (${usd(last[key])}). Point or use the arrow keys to read a day.` });
+  for (const v of [lo, hi]) { svg.append(mk("line", { x1: pad, x2: w - right, y1: Y(v), y2: Y(v), stroke: "var(--line)", "stroke-dasharray": "3 4" })); const t = mk("text", { x: 0, y: Y(v) + 4 }); t.textContent = shortMoney(v); svg.append(t); }
   svg.append(mk("path", { d: line + `L${X(points.length - 1)} ${ht - 18}L${pad} ${ht - 18}Z`, fill: "var(--teal-soft)", stroke: "none" }), mk("path", { d: line, fill: "none", stroke: "var(--teal)", "stroke-width": 2 }), mk("circle", { cx: X(points.length - 1), cy: Y(ys.at(-1)), r: 4, fill: "var(--teal)" }));
   if (key2) { const l2 = points.map((p, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(p[key2] ?? p[key]).toFixed(1)).join(""); svg.append(mk("path", { d: l2, fill: "none", stroke: "var(--muted)", "stroke-width": 2, "stroke-dasharray": "5 4" })); }
-  for (const [i, anchor] of [[0, "start"], [points.length - 1, "end"]]) { const t = mk("text", { x: X(i), y: ht - 3, "text-anchor": anchor }); t.textContent = String(points[i][xkey]).slice(5, 10); svg.append(t); }
+  // dates along the bottom: first, last, and up to 4 between, each at its own place on the line, never crowding a neighbour
+  const ticks = Math.min(6, Math.max(2, Math.floor((w - pad) / 90))), picked = [0];
+  for (let k = 1; k < ticks - 1; k++) {
+    const goal = pad + (k * (w - pad - right)) / (ticks - 1);
+    let best = 0; for (let i = 1; i < points.length; i++) if (Math.abs(X(i) - goal) < Math.abs(X(best) - goal)) best = i;
+    if (best > picked.at(-1) && X(best) - X(picked.at(-1)) > 60 && X(points.length - 1) - X(best) > 60) picked.push(best);
+  }
+  picked.push(points.length - 1);
+  picked.forEach((i, n) => { const t = mk("text", { x: X(i), y: ht - 3, "text-anchor": n === 0 ? "start" : n === picked.length - 1 ? "end" : "middle" }); t.textContent = dateLabel(points[i][xkey]) + (years && (n === 0 || n === picked.length - 1) && /^\d{4}-\d{2}-\d{2}/.test(points[i][xkey]) ? " " + String(points[i][xkey]).slice(2, 4) : ""); svg.append(t); });
+  // the readout
+  const guide = mk("line", { y1: 8, y2: ht - 18, stroke: "var(--muted)", "stroke-width": 1, visibility: "hidden" }), dot = mk("circle", { r: 4, fill: "var(--teal)", stroke: "var(--panel)", "stroke-width": 2, visibility: "hidden" });
+  const tip = mk("text", { y: 12, visibility: "hidden", style: "fill:var(--fg);font-weight:600" });
+  svg.append(guide, dot, tip);
+  let at = -1;
+  const show = (i) => {
+    at = i; const p = points[i], x = X(i);
+    for (const e of [guide, dot, tip]) e.setAttribute("visibility", "visible");
+    guide.setAttribute("x1", x); guide.setAttribute("x2", x); dot.setAttribute("cx", x); dot.setAttribute("cy", Y(p[key]));
+    tip.textContent = `${dateLabel(p[xkey], true)}  ${usd(p[key])}` + (key2 && p[key2] != null && p[key2] !== p[key] ? `  (without loans ${usd(p[key2])})` : "");
+    tip.setAttribute("x", x); tip.setAttribute("text-anchor", x < w * 0.3 ? "start" : x > w * 0.7 ? "end" : "middle");
+  };
+  const hide = () => { at = -1; for (const e of [guide, dot, tip]) e.setAttribute("visibility", "hidden"); };
+  svg.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / r.width) * w;
+    let best = 0; for (let i = 1; i < points.length; i++) if (Math.abs(X(i) - x) < Math.abs(X(best) - x)) best = i;
+    show(best);
+  });
+  svg.addEventListener("pointerleave", hide); svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); show(Math.min(points.length - 1, Math.max(0, (at < 0 ? points.length - 1 : at) + (ev.key === "ArrowRight" ? 1 : -1)))); }
+    else if (ev.key === "Escape") hide();
+  });
   return svg;
 }
 // A cell for a CSV a spreadsheet will open: text that starts like a formula (= + - @, tab, return) gets a leading ' so it stays text. Numbers stay numbers.
@@ -335,6 +375,32 @@ function pinnedPanel(accts, rerender) {
       : pinned.length ? pinned.map((a) => h("div", { class: "ev", style: "grid-template-columns:1fr auto", tabindex: 0, role: "link", onclick: () => { S.tab = "accounts"; S.acct = a.id; render(); } }, h("span", {}, an(a), h("div", { class: "muted small" }, a.institution)), h("span", { class: "num " + (neg(a) ? "neg" : "") }, usd(a.balance))))
       : h("p", { class: "muted" }, "Pick the accounts you want to keep an eye on (checking, a card, one savings account) and their balances show here."));
 }
+// Net worth over a range you pick (remembered in this browser). The day the range starts keeps the balance it had then,
+// and the line runs on to today at the last known balance, so a quiet month still shows as a flat month.
+const NW_RANGES = [[30, "1M"], [90, "3M"], [182, "6M"], [365, "1Y"], [730, "2Y"], [0, "All"]];
+function nwRange(hist, days, end = today()) {
+  if (!hist.length) return [];
+  let pts = hist.slice();
+  if (pts.at(-1).date < end) pts.push({ ...pts.at(-1), date: end });
+  if (!days) return pts;
+  const d = new Date(end + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - days); const start = d.toISOString().slice(0, 10);
+  const before = pts.filter((p) => p.date < start).at(-1), inside = pts.filter((p) => p.date >= start);
+  return before && (!inside.length || inside[0].date > start) ? [{ ...before, date: start }, ...inside] : inside;
+}
+function netWorthPanel(hist, two) {
+  const panel = h("div", { class: "panel wide", "data-title": "Net worth" });
+  const draw = () => {
+    let days = store.get("gb_nw_days"); days = days == null || days === "" ? 365 : +days;
+    if (!NW_RANGES.some(([n]) => n === days)) days = 365;
+    const pts = nwRange(hist, days), a = pts[0], b = pts.at(-1), ch = pts.length >= 2 ? b.net_worth - a.net_worth : null;
+    panel.replaceChildren(
+      h("div", { class: "bar" }, h("h3", {}, "Net worth" + (pts.length ? ` since ${dateLabel(a.date, true)}` : "")),
+        h("div", { class: "chips", role: "group", "aria-label": "How far back" }, NW_RANGES.map(([n, t]) => h("button", { class: "chip" + (n === days ? " on" : ""), "aria-pressed": n === days, title: n ? `Last ${n} days` : "Everything Coinpile knows", onclick: () => { store.set("gb_nw_days", n); draw(); } }, t)))),
+      spark(pts, 560, 140, "net_worth", "date", two ? "without_loans" : null),
+      ch != null ? h("p", { class: "muted small", role: "status" }, `${usd(a.net_worth)} → ${usd(b.net_worth)} `, h("b", { class: ch >= 0 ? "pos" : "neg" }, `(${ch >= 0 ? "+" : ""}${usd(ch)})`), two ? " · solid: with loans, dashed: without" : "", " · point at the line to read a day") : null);
+  };
+  draw(); return panel;
+}
 async function viewOverview(root, rerender) {
   const [o, hist, up, fc, allAcc] = await Promise.all([api("/api/overview"), api("/api/history").catch(() => []), api("/api/upcoming?days=" + S.days), api("/api/forecast"), api("/api/accounts")]);
   const owed = (o.by_kind.credit || 0) + (o.by_kind.loan || 0), gross = Object.values(o.by_kind).reduce((s, v) => s + Math.abs(v), 0) || 1;
@@ -345,7 +411,7 @@ async function viewOverview(root, rerender) {
       o.net_worth_two ? kpi("Net worth without loans", usd(o.net_worth_without_loans), `loans ${usd(o.net_worth_without_loans - o.net_worth)}`, "", "accounts") : null, kpi("Owed on cards", usd(owed), "Credit + loans", "neg", "accounts"),
       kpi("Subscriptions / month", usd(o.subscriptions_monthly), usd(o.subscriptions_monthly * 12) + " a year", "", "subs"), kpi(`Bills, next ${up.days} days`, usd(up.total), `${up.count} payments${up.others_total ? " · others pay " + usd(up.others_total) : ""}`, "", "subs")),
     pinnedPanel(allAcc, rerender),
-    h("div", { class: "panel wide" }, h("div", { class: "bar" }, h("h3", {}, "Net worth" + (hist.length ? ` since ${hist[0].date}` : "")), o.net_worth_two && hist.length >= 2 ? h("span", { class: "muted small" }, "solid: with loans · dashed: without") : null), spark(hist, 560, 120, "net_worth", "date", o.net_worth_two ? "without_loans" : null)),
+    netWorthPanel(hist, o.net_worth_two),
     h("div", { class: "panel" }, h("h3", {}, "Where the money sits"), h("div", { class: "comp" }, Object.entries(o.by_kind).map(([k, v]) => h("i", { style: `width:${(Math.abs(v) / gross) * 100}%;background:${(KIND[k] || ["", "var(--muted)"])[1]}`, title: `${(KIND[k] || [k])[0]} ${usd(v)}` }))),
       h("div", { class: "legend" }, Object.entries(o.by_kind).map(([k, v]) => h("span", {}, h("b", { style: "background:" + (KIND[k] || ["", "var(--muted)"])[1] }), `${(KIND[k] || [k])[0]} ${usd(v)}`)))),
     h("div", { class: "panel" }, h("div", { class: "bar" }, h("h3", {}, `Bills in the next ${up.days} days`),
