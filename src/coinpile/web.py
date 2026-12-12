@@ -32,7 +32,7 @@ from coinpile.security import Throttle, check_password_strength, hash_password, 
 SESSION_DAYS = 30
 COOKIE = "coinpile"
 USER_KEYS = {"searx_url", "searx_insecure", "share", "rh_main_source", "rh_mcp_url", "refresh_minutes", "ff_webhook_secret", "ff_send_goals", "ff_send_piggies", "ff_send_bills", "ff_send_categories", "ff_send_accounts", "connector_url", "connector_name", "connector_token", "caldav_url", "caldav_user", "caldav_password",
-             "notify_url", "notify_min_severity", "alert_missed", "alert_untracked", "alert_maturity_days", "agent_provider", "ai_categorize", "ai_categorize_auto", "nw_without_loans", "model_calls"}
+             "notify_url", "notify_min_severity", "alert_missed", "alert_untracked", "alert_maturity_days", "agent_provider", "ai_categorize", "ai_categorize_auto", "nw_without_liabilities", "model_calls"}
 
 
 def ui_dir() -> Path:

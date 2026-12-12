@@ -262,7 +262,9 @@ function filterTx(all, P) {
 }
 
 /* ---------- shared bits ---------- */
-const KIND = { cash: ["Cash", "var(--teal)"], investment: ["Investments", "var(--brass)"], credit: ["Credit owed", "var(--red)"], loan: ["Loans", "#8a5a7a"], "savings (manual)": ["Savings (manual)", "#4a6fa5"] };
+// What an account is, in words. A liability says which: Firefly III's own loan, debt or mortgage.
+const kindLabel = (a) => a.kind === "liability" ? ({ loan: "Loan", debt: "Debt", mortgage: "Mortgage" }[(a.subtype || "").toLowerCase()] || "Liability") : (KIND[a.kind] || [a.kind])[0];
+const KIND = { cash: ["Cash", "var(--teal)"], investment: ["Investments", "var(--brass)"], credit: ["Credit owed", "var(--red)"], liability: ["Liabilities", "#8a5a7a"], "savings (manual)": ["Savings (manual)", "#4a6fa5"] };
 /* A key number. With `to` (a tab id) the whole tile is a link to that page. */
 const goTab = (id) => { S.tab = id; S.acct = null; S.edit = null; render(); window.scrollTo(0, 0); };
 // The address follows what is on screen (#tab, #accounts/<id>, #settings/<section>), so the browser's Back and Forward work.
@@ -327,7 +329,7 @@ function spark(points, w = 560, ht = 120, key = "net_worth", xkey = "date", key2
     at = i; const p = points[i], x = X(i);
     for (const e of [guide, dot, tip]) e.setAttribute("visibility", "visible");
     guide.setAttribute("x1", x); guide.setAttribute("x2", x); dot.setAttribute("cx", x); dot.setAttribute("cy", Y(p[key]));
-    tip.textContent = `${dateLabel(p[xkey], true)}  ${usd(p[key])}` + (key2 && p[key2] != null && p[key2] !== p[key] ? `  (without loans ${usd(p[key2])})` : "");
+    tip.textContent = `${dateLabel(p[xkey], true)}  ${usd(p[key])}` + (key2 && p[key2] != null && p[key2] !== p[key] ? `  (without liabilities ${usd(p[key2])})` : "");
     tip.setAttribute("x", x); tip.setAttribute("text-anchor", x < w * 0.3 ? "start" : x > w * 0.7 ? "end" : "middle");
   };
   const hide = () => { at = -1; for (const e of [guide, dot, tip]) e.setAttribute("visibility", "hidden"); };
@@ -369,7 +371,7 @@ function forecastPanel(fc) {
 }
 function pinnedPanel(accts, rerender) {
   const pinned = accts.filter((a) => a.pinned), tog = async (a, on) => { try { await api("/api/accounts/" + encodeURIComponent(a.id), send("PUT", { pinned: on })); rerender(); } catch (e) { fail(e); } };
-  const neg = (a) => a.kind === "credit" || a.kind === "loan";
+  const neg = (a) => a.kind === "credit" || a.kind === "liability";
   return h("div", { class: "panel", "data-title": "My accounts" }, h("div", { class: "bar" }, h("h3", {}, "My accounts"), h("button", { class: "btn sm", onclick: () => { S.pinEdit = !S.pinEdit; rerender(); } }, S.pinEdit ? "Done" : "Choose")),
     S.pinEdit ? h("div", {}, h("p", { class: "muted small" }, "Tick the accounts whose balance you want to see here."), accts.map((a) => h("label", { class: "check", style: "padding:3px 0" }, h("input", { type: "checkbox", checked: !!a.pinned, onchange: (e) => tog(a, e.target.checked) }), `${a.institution} · ${an(a)}`)))
       : pinned.length ? pinned.map((a) => h("div", { class: "ev", style: "grid-template-columns:1fr auto", tabindex: 0, role: "link", onclick: () => { S.tab = "accounts"; S.acct = a.id; render(); } }, h("span", {}, an(a), h("div", { class: "muted small" }, a.institution)), h("span", { class: "num " + (neg(a) ? "neg" : "") }, usd(a.balance))))
@@ -396,19 +398,19 @@ function netWorthPanel(hist, two) {
     panel.replaceChildren(
       h("div", { class: "bar" }, h("h3", {}, "Net worth" + (pts.length ? ` since ${dateLabel(a.date, true)}` : "")),
         h("div", { class: "chips", role: "group", "aria-label": "How far back" }, NW_RANGES.map(([n, t]) => h("button", { class: "chip" + (n === days ? " on" : ""), "aria-pressed": n === days, title: n ? `Last ${n} days` : "Everything Coinpile knows", onclick: () => { store.set("gb_nw_days", n); draw(); } }, t)))),
-      spark(pts, 560, 140, "net_worth", "date", two ? "without_loans" : null),
-      ch != null ? h("p", { class: "muted small", role: "status" }, `${usd(a.net_worth)} → ${usd(b.net_worth)} `, h("b", { class: ch >= 0 ? "pos" : "neg" }, `(${ch >= 0 ? "+" : ""}${usd(ch)})`), two ? " · solid: with loans, dashed: without" : "", " · point at the line to read a day") : null);
+      spark(pts, 560, 140, "net_worth", "date", two ? "without_liabilities" : null),
+      ch != null ? h("p", { class: "muted small", role: "status" }, `${usd(a.net_worth)} → ${usd(b.net_worth)} `, h("b", { class: ch >= 0 ? "pos" : "neg" }, `(${ch >= 0 ? "+" : ""}${usd(ch)})`), two ? " · solid: with liabilities, dashed: without" : "", " · point at the line to read a day") : null);
   };
   draw(); return panel;
 }
 async function viewOverview(root, rerender) {
   const [o, hist, up, fc, allAcc] = await Promise.all([api("/api/overview"), api("/api/history").catch(() => []), api("/api/upcoming?days=" + S.days), api("/api/forecast"), api("/api/accounts")]);
-  const owed = (o.by_kind.credit || 0) + (o.by_kind.loan || 0), gross = Object.values(o.by_kind).reduce((s, v) => s + Math.abs(v), 0) || 1;
+  const owed = (o.by_kind.credit || 0) + (o.by_kind.liability || 0), gross = Object.values(o.by_kind).reduce((s, v) => s + Math.abs(v), 0) || 1;
   const setDays = (d) => { S.days = Math.min(Math.max(parseInt(d) || 30, 1), 3650); store.set("gb_days", S.days); rerender(); };
   add(root, 
     o.alerts.length ? h("div", { class: "panel wide" }, h("h3", {}, "Needs attention"), h("div", { class: "alerts" }, o.alerts.slice(0, 6).map(alertRow))) : null,
     h("div", { class: "grid wide", "data-title": "Key numbers" }, kpi("Net worth", usd(o.net_worth), o.savings_total ? `savings ${usd(o.savings_total)}, ${usd(o.savings_free)} free` : `${o.accounts.length} accounts`, "", "accounts"),
-      o.net_worth_two ? kpi("Net worth without loans", usd(o.net_worth_without_loans), `loans ${usd(o.net_worth_without_loans - o.net_worth)}`, "", "accounts") : null, kpi("Owed on cards", usd(owed), "Credit + loans", "neg", "accounts"),
+      o.net_worth_two ? kpi("Net worth without liabilities", usd(o.net_worth_without_liabilities), `liabilities ${usd(o.net_worth_without_liabilities - o.net_worth)}`, "", "accounts") : null, kpi("Owed", usd(owed), "Cards + liabilities", "neg", "accounts"),
       kpi("Subscriptions / month", usd(o.subscriptions_monthly), usd(o.subscriptions_monthly * 12) + " a year", "", "subs"), kpi(`Bills, next ${up.days} days`, usd(up.total), `${up.count} payments${up.others_total ? " · others pay " + usd(up.others_total) : ""}`, "", "subs")),
     pinnedPanel(allAcc, rerender),
     netWorthPanel(hist, o.net_worth_two),
@@ -477,18 +479,18 @@ async function viewAccounts(root, rerender) {
   const groups = {}; for (const a of acc) (groups[a.item_id || "m:" + a.institution] ||= []).push(a);          // one panel per bank login, however many accounts it holds
   const entries = Object.entries(groups), seen = {};
   const counts = (a) => a.in_net_worth !== 0 && a.in_totals !== 0;          // one left out of the totals is still listed, but adds nothing
-  const signed = (a) => counts(a) ? (a.kind === "credit" || a.kind === "loan" ? -1 : 1) * (a.balance || 0) : 0;
+  const signed = (a) => counts(a) ? (a.kind === "credit" || a.kind === "liability" ? -1 : 1) * (a.balance || 0) : 0;
   add(root,
     ...entries.map(([k, list]) => { const inst = list[0].institution; seen[inst] = (seen[inst] || 0) + 1; const dupe = entries.filter(([, l]) => l[0].institution === inst).length > 1;
       return h("div", { class: "panel scroll" }, h("div", { class: "bar" }, h("h3", {}, inst + (dupe ? ` (login ${seen[inst]})` : ""), h("span", { class: "muted small", style: "margin-left:8px;font-family:var(--body);font-weight:400" }, `${list.length} account${list.length === 1 ? "" : "s"}`)), h("span", { class: "num " + (list.reduce((t, a) => t + signed(a), 0) < 0 ? "neg" : "") }, usd(list.reduce((t, a) => t + signed(a), 0)))),
         h("table", { style: "table-layout:fixed" }, h("colgroup", {}, h("col"), h("col", { style: "width:110px" }), h("col", { style: "width:130px" }), h("col", { style: "width:56px" }), h("col", { style: "width:24px" })), h("tbody", {}, list.map((a) => h("tr", { class: "click", tabindex: 0, onclick: () => { S.acct = a.id; rerender(); }, onkeydown: (e) => e.key === "Enter" && (S.acct = a.id, rerender()) },
-          h("td", {}, an(a), a.source === "manual" ? h("span", { class: "pill" }, "manual") : null, counts(a) ? null : h("span", { class: "pill", title: a.in_totals === 0 ? "Left out of net worth and totals (its settings)" : "Include in net worth is off in Firefly III" }, "not counted")), h("td", { class: "muted small" }, a.category_effective ? h("span", { class: "pill t" }, a.category_effective) : (KIND[a.kind] || [a.kind])[0]), h("td", { class: "num r " + (a.kind === "credit" || a.kind === "loan" ? "neg" : "") }, usd(a.balance), cur(a, "native_balance")),
+          h("td", {}, an(a), a.source === "manual" ? h("span", { class: "pill" }, "manual") : null, counts(a) ? null : h("span", { class: "pill", title: a.in_totals === 0 ? "Left out of net worth and totals (its settings)" : "Include in net worth is off in Firefly III" }, "not counted")), h("td", { class: "muted small" }, a.category_effective ? h("span", { class: "pill t" }, a.category_effective) : kindLabel(a)), h("td", { class: "num r " + (a.kind === "credit" || a.kind === "liability" ? "neg" : "") }, usd(a.balance), cur(a, "native_balance")),
           h("td", { class: "r" }, h("button", { class: "btn sm", title: a.pinned ? "Shown on Overview. Click to remove" : "Show this balance on Overview", "aria-pressed": !!a.pinned, onclick: async (e) => { e.stopPropagation(); try { await api("/api/accounts/" + encodeURIComponent(a.id), send("PUT", { pinned: !a.pinned })); rerender(); } catch (err) { fail(err); } } }, a.pinned ? "★" : "☆")), h("td", { class: "r muted" }, "›")))))); }),
     h("div", { class: "panel" }, h("h3", {}, "PayPal, Venmo, Cash App"), h("p", { class: "muted small" }, "These have no bank feed. Download the activity CSV in the app or website and choose it here: each becomes its own account in Coinpile (Firefly III is not changed). Importing an overlapping file again never doubles anything."),
       h("div", { class: "chips" }, h("input", { type: "file", id: "p2p-csv", accept: ".csv,text/csv" }), h("button", { class: "btn", onclick: async () => { const f = $("#p2p-csv").files[0]; if (!f) return toast("Choose a CSV first"); try { const r = await api("/api/import/csv", { method: "POST", headers: { "Content-Type": "text/csv" }, body: await f.text() }); toast(`${r.provider}: ${r.added} new of ${r.rows}`); rerender(); } catch (err) { fail(err); } } }, "Import"))),
-    h("div", { class: "panel" }, h("h3", {}, S.sends?.accounts ? "Add an account" : "Add an account to Coinpile"), h("p", { class: "muted small" }, S.sends?.accounts ? "It is made in your Firefly III (a card as a credit card, a loan as a liability), unless you tick Coinpile only." : "For cash, a card Plaid cannot reach, or anything you want to track yourself. It lives in Coinpile only; Firefly III is not changed. Import your bank's CSV into it, or add transactions by hand."),
-      h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("/api/accounts", send("POST", { name: val("na-name"), institution: val("na-inst") || "Manual", kind: val("na-kind"), balance: num("na-bal") ?? 0, min_balance: num("na-min"), coinpile_only: !!$("#na-local")?.checked })); toast("Added"); rerender(); } catch (err) { fail(err); } } },
-        field("na-name", "Name", "", { required: true }), field("na-inst", "Where it is", ""), select("na-kind", "Type", [["cash", "Cash / bank"], ["credit", "Credit card"], ["investment", "Investment"], ["loan", "Loan"]], "cash"),
+    h("div", { class: "panel" }, h("h3", {}, S.sends?.accounts ? "Add an account" : "Add an account to Coinpile"), h("p", { class: "muted small" }, S.sends?.accounts ? "It is made in your Firefly III (a card as a credit card, a loan, mortgage or debt as a liability), unless you tick Coinpile only." : "For cash, a card Plaid cannot reach, or anything you want to track yourself. It lives in Coinpile only; Firefly III is not changed. Import your bank's CSV into it, or add transactions by hand."),
+      h("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); try { await api("/api/accounts", send("POST", { name: val("na-name"), institution: val("na-inst") || "Manual", kind: val("na-kind").split(":")[0], liability_type: val("na-kind").split(":")[1], balance: num("na-bal") ?? 0, min_balance: num("na-min"), coinpile_only: !!$("#na-local")?.checked })); toast("Added"); rerender(); } catch (err) { fail(err); } } },
+        field("na-name", "Name", "", { required: true }), field("na-inst", "Where it is", ""), select("na-kind", "Type", [["cash", "Cash / bank"], ["credit", "Credit card"], ["investment", "Investment"], ["liability:loan", "Loan (car, student)"], ["liability:mortgage", "Mortgage"], ["liability:debt", "Other debt"]], "cash"),
         field("na-bal", "Balance", "", { type: "number", step: "0.01" }), field("na-min", "Warn me below", "", { type: "number", step: "0.01", min: "0" }), S.sends?.accounts ? h("label", { class: "check" }, h("input", { type: "checkbox", id: "na-local" }), "Coinpile only") : null, h("button", { class: "btn primary", type: "submit" }, "Add account"))));
 }
 async function accountDetail(root, rerender) {
@@ -496,8 +498,8 @@ async function accountDetail(root, rerender) {
   try { d = await api("/api/accounts/" + encodeURIComponent(S.acct)); } catch (e) { S.acct = null; S.navReplace = true; return rerender(); }
   const a = d.account, manual = a.source === "manual", toFF = a.source === "firefly" && !!S.sends?.accounts, local = manual || toFF;
   add(root, 
-    h("div", { class: "bar" }, h("button", { class: "btn sm", onclick: () => { S.acct = null; rerender(); } }, "‹ All accounts"), h("span", { class: "muted small" }, `${a.institution} · ${a.kind}${a.category_effective ? " · " + a.category_effective : ""}${manual ? " · tracked by hand" : " · linked"}`),
-      a.kind !== "credit" && a.kind !== "loan" ? h("button", { class: "btn sm", onclick: async () => { const on = !["investment", "retirement"].includes((a.category || "").toLowerCase()); try { await api("/api/investments/" + encodeURIComponent(a.id), send("PUT", { investment: on })); toast(on ? "Now tracked as an investment" : "No longer tracked as an investment"); rerender(); } catch (e) { fail(e); } } }, ["investment", "retirement"].includes((a.category || "").toLowerCase()) ? "Stop tracking as an investment" : "Track as an investment") : null,
+    h("div", { class: "bar" }, h("button", { class: "btn sm", onclick: () => { S.acct = null; rerender(); } }, "‹ All accounts"), h("span", { class: "muted small" }, `${a.institution} · ${kindLabel(a)}${a.category_effective ? " · " + a.category_effective : ""}${manual ? " · tracked by hand" : " · linked"}`),
+      a.kind !== "credit" && a.kind !== "liability" ? h("button", { class: "btn sm", onclick: async () => { const on = !["investment", "retirement"].includes((a.category || "").toLowerCase()); try { await api("/api/investments/" + encodeURIComponent(a.id), send("PUT", { investment: on })); toast(on ? "Now tracked as an investment" : "No longer tracked as an investment"); rerender(); } catch (e) { fail(e); } } }, ["investment", "retirement"].includes((a.category || "").toLowerCase()) ? "Stop tracking as an investment" : "Track as an investment") : null,
       h("button", { class: "btn sm", title: "Look through this account's transactions for repeating payments", onclick: () => { S.scanAcct = a.id; S.scan = null; S.tab = "subs"; S.acct = null; render(); } }, "Check for subscriptions")),
     d.alerts.length ? h("div", { class: "panel" }, h("div", { class: "alerts" }, d.alerts.map(alertRow))) : null,
     h("div", { class: "grid" }, kpi(an(a), usd(a.balance), a.updated ? "updated " + ago(a.updated) : ""), kpi("In, last 30 days", usd(d.last_30_days.in), "", "pos"), kpi("Out, last 30 days", usd(d.last_30_days.out), `${d.last_30_days.count} transactions`, "neg")),
@@ -1255,7 +1257,7 @@ async function tabBanks(root, rerender) {
     let j, accts = [];
     try { [j, accts] = await Promise.all([api("/api/banks/joint"), api("/api/accounts").catch(() => [])]); } catch (e) { box.replaceChildren(h("h3", {}, "Joint accounts"), h("p", { class: "muted small" }, e.message)); return; }
     const mine = Object.fromEntries((j.my_accounts || []).map((a) => [a.id, a.label]));
-    const ffOpts = accts.filter((a) => String(a.id).startsWith("ff:") && ["cash", "credit", "loan"].includes(a.kind)).map((a) => [a.id, `${a.institution} · ${an(a)}`]);
+    const ffOpts = accts.filter((a) => String(a.id).startsWith("ff:") && ["cash", "credit", "liability"].includes(a.kind)).map((a) => [a.id, `${a.institution} · ${an(a)}`]);
     const lab = { requested: "asked, waiting for them", active: "shared" };
     box.replaceChildren(h("h3", {}, "Joint accounts"),
       h("p", { class: "muted small" }, "Share one of your banks' accounts with another person at the connector: they are asked, and only if they accept does it go into their Firefly III too (a new account, or one they already have). Asking sends only its name; either of you can stop any time."),
@@ -1444,8 +1446,8 @@ async function tabGeneral(root, rerender) {
       h("h3", { style: "margin-top:16px;font-size:.95rem" }, "Accent colour"),
       h("div", { class: "swatches", role: "group", "aria-label": "Accent colour" }, Object.entries(PALETTES).map(([k, v]) => h("button", { class: "swatch", title: v[0], "aria-label": v[0], "aria-pressed": k === pal, style: `background:${v[1]}`, onclick: () => { store.set("gb_palette", k); applyPrefs(); rerender(); } })))),
     h("div", { class: "panel" }, h("h3", {}, "Net worth"),
-      h("p", { class: "muted small" }, "Loans (car, student, mortgage) can make net worth look low while you pay them down. Credit cards always count."),
-      h("label", { class: "check" }, h("input", { type: "checkbox", id: "nw-two", checked: cfg.nw_without_loans === "on", onchange: (e) => saveCfg({ nw_without_loans: e.target.checked ? "on" : "off" }, rerender) }), "Also show net worth without loans (a second number on Overview and a dashed line on the chart)")),
+      h("p", { class: "muted small" }, "Liabilities in Firefly III (loans, mortgages, debts) can make net worth look low while you pay them down. Credit cards always count."),
+      h("label", { class: "check" }, h("input", { type: "checkbox", id: "nw-two", checked: cfg.nw_without_liabilities === "on", onchange: (e) => saveCfg({ nw_without_liabilities: e.target.checked ? "on" : "off" }, rerender) }), "Also show net worth without liabilities (a second number on Overview and a dashed line on the chart)")),
     h("div", { class: "panel" }, h("h3", {}, "Layout"),
       h("p", { class: "muted small" }, "Move panels around on every tab, and hide the ones you never look at. The order is remembered per tab in this browser."),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: S.arrange, onchange: (e) => { S.arrange = e.target.checked; } }), "Arrange mode (turn it on, then go to any tab)"),
@@ -1473,7 +1475,7 @@ async function tabLinks(root, rerender) {
     h("p", { class: "muted small" }, "A bank account you share with a linked person is in both your Firefly III (the Plaid connector's \"Joint with\" sends it to both). Tie your two copies together here: each of you counts only your share, sees what the other put in, and gets a settle-up line. Coinpile only: Firefly III is not changed."),
     joints.length ? h("div", { class: "cards" }, joints.map(jointCard)) : h("p", { class: "muted small" }, "None yet."),
     active.length ? h("form", { class: "row", style: "margin-top:12px", onsubmit: async (e) => { e.preventDefault(); try { await api("/api/joint", send("POST", { account_id: val("jt-mine"), peer: val("jt-peer"), my_share: num("jt-share") || 50 })); toast("Sent: they choose their copy of it"); rerender(); } catch (err) { fail(err); } } },
-      select("jt-mine", "My account", accts.filter((a) => ["cash", "credit", "loan"].includes(a.kind) && !used.has(a.id)).map((a) => [a.id, `${a.institution} · ${an(a)}`]), ""),
+      select("jt-mine", "My account", accts.filter((a) => ["cash", "credit", "liability"].includes(a.kind) && !used.has(a.id)).map((a) => [a.id, `${a.institution} · ${an(a)}`]), ""),
       select("jt-peer", "Is joint with", active.map((x) => [x, x]), active[0]), field("jt-share", "My share %", 50, { type: "number", min: "1", max: "99", step: "1" }),
       h("button", { class: "btn primary", type: "submit" }, "Link as joint")) : h("p", { class: "muted small" }, "Link with someone above first."));
   const lab = { active: "Linked", invited: "Waiting for them to accept", pending: "Wants to link with you" };
@@ -1522,7 +1524,7 @@ async function tabAlerts(root, rerender) {
 }
 /* ---------- Sharing: the Pondering Orb, and API tokens for Home Assistant and scripts ---------- */
 const SHARE_LABELS = { net_worth: "Net worth", subscriptions: "Monthly subscription total", bills: "Bills due: totals for 7 and 30 days, and the next one", bill_list: "Bill list: each upcoming bill with its date, name and amount", alerts: "Alert counts", alert_list: "Alert list: the alert titles (these can name your accounts)", savings: "Savings: total, free, set aside", goals: "Goals (piggy banks): names and progress", budgets: "Firefly III budgets this month: limit, spent, left", paycheck: "Next paycheck: date, amount, bills before the next one, what is left", week: "This week: money in and out against last week, the 3 biggest payments, net worth change", spending: "Spending: this month so far, projected, average income", robinhood_main: "Robinhood main balance", robinhood_agent: "Robinhood agent balance", holdings: "Holdings: the stocks you hold (symbol, shares, cost, value) from Robinhood", daily: "Daily totals: spent and income per day for the last 31 days (no transactions)", trading: "Trading: the auto wallet (value, holdings, orders, last session) and its ideas for your stocks" };
-const haYaml = (url, tok) => `rest_command:\n  coinpile_refresh:\n    url: "${url}/api/v1/me/ha?refresh=1"\n    method: GET\n    headers:\n      Authorization: "Bearer ${tok}"\n\nrest:\n  - resource: ${url}/api/v1/me/ha\n    scan_interval: 900\n    headers:\n      Authorization: Bearer ${tok}\n    sensor:\n      - name: "Coinpile net worth"\n        value_template: "{{ value_json.net_worth }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile net worth without loans"\n        value_template: "{{ value_json.net_worth_without_loans }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile bills next 7 days"\n        value_template: "{{ value_json.bills_7d }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile free savings"\n        value_template: "{{ value_json.savings_free }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile alerts"\n        value_template: "{{ value_json.alerts_total }}"\n      - name: "Coinpile next bill"\n        value_template: "{{ value_json.next_bill_name }} {{ value_json.next_bill_date }}"\n`;
+const haYaml = (url, tok) => `rest_command:\n  coinpile_refresh:\n    url: "${url}/api/v1/me/ha?refresh=1"\n    method: GET\n    headers:\n      Authorization: "Bearer ${tok}"\n\nrest:\n  - resource: ${url}/api/v1/me/ha\n    scan_interval: 900\n    headers:\n      Authorization: Bearer ${tok}\n    sensor:\n      - name: "Coinpile net worth"\n        value_template: "{{ value_json.net_worth }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile net worth without liabilities"\n        value_template: "{{ value_json.net_worth_without_liabilities }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile bills next 7 days"\n        value_template: "{{ value_json.bills_7d }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile free savings"\n        value_template: "{{ value_json.savings_free }}"\n        unit_of_measurement: "USD"\n        device_class: monetary\n      - name: "Coinpile alerts"\n        value_template: "{{ value_json.alerts_total }}"\n      - name: "Coinpile next bill"\n        value_template: "{{ value_json.next_bill_name }} {{ value_json.next_bill_date }}"\n`;
 async function tabWebhooks(root, rerender) {
   const d = await api("/api/webhooks"), fresh = S.newHook;
   const evBoxes = (cur, cls) => Object.entries(d.events).map(([k, t]) => h("label", { class: "check" }, h("input", { type: "checkbox", class: cls, value: k, checked: cur.includes(k) }), h("span", {}, h("b", {}, k), " ", h("span", { class: "muted" }, t))));

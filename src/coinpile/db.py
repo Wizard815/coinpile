@@ -7,7 +7,7 @@ from contextlib import contextmanager
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS plaid_items(item_id TEXT PRIMARY KEY, institution TEXT, token_enc TEXT NOT NULL, cursor TEXT);
 CREATE TABLE IF NOT EXISTS accounts(
-  id TEXT PRIMARY KEY, item_id TEXT, source TEXT NOT NULL, institution TEXT, name TEXT, kind TEXT,  -- kind: cash|credit|investment|loan
+  id TEXT PRIMARY KEY, item_id TEXT, source TEXT NOT NULL, institution TEXT, name TEXT, kind TEXT,  -- kind: cash|credit|investment|liability (Firefly III's name; subtype holds its loan/debt/mortgage)
   balance REAL, currency TEXT DEFAULT 'USD', updated TEXT);
 CREATE TABLE IF NOT EXISTS transactions(
   id TEXT PRIMARY KEY, account_id TEXT, date TEXT, name TEXT, amount REAL, currency TEXT DEFAULT 'USD',
@@ -114,6 +114,10 @@ class DB:
                 if col not in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
             c.executemany("INSERT OR IGNORE INTO categories(name,kind,builtin) VALUES(?,?,1)", DEFAULT_CATEGORIES)
+            # "loan" became "liability", Firefly III's own name (its loan/debt/mortgage type stays in subtype)
+            c.execute("UPDATE accounts SET kind='liability', subtype=coalesce(subtype, 'loan') WHERE kind='loan'")
+            c.execute("UPDATE shared_in SET acct_kind='liability' WHERE acct_kind='loan'")
+            c.execute("UPDATE OR IGNORE settings SET key='nw_without_liabilities' WHERE key='nw_without_loans'")
 
     @contextmanager
     def tx(self):

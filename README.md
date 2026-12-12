@@ -121,8 +121,15 @@ making a second. A transaction you add twice on purpose is still two.
 - **Budgets.** A Firefly III budget limit that is not exactly the month shown counts for the part of it that falls in the month, by
   days: a year's limit of 12,000 shows about 986 for November, and a week that straddles the month's end counts for its days in the
   month. Such a budget is marked "part of a longer limit". An auto-budget's amount is scaled from its own period (weekly, yearly ...).
-- **Net worth without loans.** Settings, General can also show net worth with loans (car, student, mortgage) left out: a second
-  number on Overview, a dashed line on the chart, and `net_worth_without_loans` for Home Assistant. Credit cards always count.
+- **Liabilities.** Coinpile takes Firefly III's liabilities as they are: every loan, debt and mortgage counts against net worth and
+  shows under Liabilities, labelled with its Firefly III type. (Coinpile called these "loans" before; an older database is moved over
+  on start, and the API still reads `kind: "loan"` as a liability.) A house or car's value is not a liability: add it to Firefly III
+  as an asset account if you want it counted.
+- **Net worth without liabilities.** Settings, General can also show net worth with liabilities left out: a second number on
+  Overview, a dashed line on the chart, and `net_worth_without_liabilities` for Home Assistant (`net_worth_without_loans` still
+  works). Credit cards always count.
+- **Net worth chart.** Pick 1M, 3M, 6M, 1Y, 2Y or All; point at the line to read a day. The start of the range keeps the balance it
+  had then, and the line runs to today at the last known balance.
 - **Suggested budgets.** Budgets, Suggest budgets from my spending: for each category, the typical (median) month of the last 3, 6 or
   12 full months, rounded up to the next $10. A month with nothing in the category counts as zero; a category seen in only one month
   (a one-off purchase) or covered by its bills is left out. Nothing is set until you tick and set them.

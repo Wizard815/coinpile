@@ -134,7 +134,7 @@ def account_row(a: dict, primary: str | None = None) -> dict | None:
         if kind == "credit":
             bal, nat = -bal, -nat                        # Firefly III: owed on a card is negative; here a card's balance is what you owe
     elif typ in ("liabilities", "liability", "loan", "debt", "mortgage"):
-        kind, subtype = "loan", at.get("liability_type") or "loan"
+        kind, subtype = "liability", at.get("liability_type") or "loan"        # Firefly III's own type: loan, debt or mortgage
         # Firefly III: "debit" is "I owe this debt to somebody else" (a loan), "credit" is "I am owed this debt" (checked against 6.7.9's own labels).
         # A liability with no direction (older Firefly III) is a debt you owe.
         owe = (at.get("liability_direction") or "debit") != "credit"
@@ -242,8 +242,8 @@ def tx_rows(group: dict, mine, primary: str | None = None) -> list[dict]:
             if aid not in mine:
                 continue
             amt, cur, nat, ncur = _leg_money(s, cur_of(aid), primary)
-            if sign == 1 and own_cat is None and cat == "Income" and isinstance(mine, dict) and (mine.get(aid) or {}).get("kind") == "loan":
-                cat = "Transfer"                        # money into a loan pays it down: never income, and nothing to categorize
+            if sign == 1 and own_cat is None and cat == "Income" and isinstance(mine, dict) and (mine.get(aid) or {}).get("kind") == "liability":
+                cat = "Transfer"                        # money into a liability pays it down: never income, and nothing to categorize
             out.append({**base, "id": f"ff:{jid}" + (suffix if both else ""), "account_id": f"ff:{aid}", "amount": sign * amt, "currency": cur or "USD",
                         "native_amount": sign * nat if nat is not None else None, "native_currency": ncur,
                         "name": s.get("description") or s.get(fallback) or "", "category": cat, "payee": (s.get(fallback) or None),
@@ -445,7 +445,7 @@ def sync_history(db, ff: Firefly, accounts: dict, today: date, days: int = HISTO
         rows, prev = [], None
         for day, v in sorted(entries.items() if isinstance(entries, dict) else []):
             bal = _num(v)
-            bal = -bal if a["kind"] == "credit" else abs(bal) if a["kind"] == "loan" else bal
+            bal = -bal if a["kind"] == "credit" else abs(bal) if a["kind"] == "liability" else bal
             bal = round(bal, 2)
             if prev is None and bal == 0:
                 continue                                     # before the account existed

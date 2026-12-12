@@ -164,15 +164,15 @@ class Writer:
         return {"format": source, "rows": len(rows), "added": added, "already_there": skipped, "errors": errors, "balance_in_file": bal}
 
     # ---------------- accounts
-    def add_account(self, name: str, institution: str | None, kind: str, balance: float | None) -> str:
+    def add_account(self, name: str, institution: str | None, kind: str, balance: float | None, liability_type: str | None = None) -> str:
         full = f"{institution} - {name}" if institution and institution.lower() not in ("manual", "") else name
         today = self.today().isoformat()
         body = {"name": full[:1024], "currency_code": cfg.get(self.db, "currency") or "USD", "active": True, "include_net_worth": True}
         if kind == "credit":
             body.update({"type": "asset", "account_role": "ccAsset", "credit_card_type": "monthlyFull", "monthly_payment_date": today,
                          "opening_balance": f"{-abs(balance or 0):.2f}", "opening_balance_date": today})
-        elif kind == "loan":
-            body.update({"type": "liabilities", "liability_type": "loan", "liability_direction": "debit", "opening_balance": f"{-abs(balance or 0):.2f}",
+        elif kind == "liability":
+            body.update({"type": "liabilities", "liability_type": liability_type or "loan", "liability_direction": "debit", "opening_balance": f"{-abs(balance or 0):.2f}",
                          "opening_balance_date": today, "interest": "0", "interest_period": "monthly"})
         else:
             body.update({"type": "asset", "account_role": "defaultAsset", "opening_balance": f"{balance or 0:.2f}", "opening_balance_date": today})

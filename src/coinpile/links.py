@@ -489,7 +489,7 @@ def requests(db) -> dict:
 # together: each side counts only its share (net worth, savings), each sends the other its own numbers for that account (the balance its
 # Firefly III shows, and what it moved in from its own accounts), and settling up compares those with the agreed split.
 # Coinpile only: Firefly III is not changed; every number comes from each person's own Firefly III.
-JOINT_KINDS = ("cash", "credit", "loan")
+JOINT_KINDS = ("cash", "credit", "liability")
 
 
 def _joint(db, jid: int) -> dict:
@@ -516,7 +516,7 @@ def joint_offer(db, me: str, peer: str, account_id: str, my_share: float = 50, t
     if not a:
         raise KeyError(account_id)
     if a["kind"] not in JOINT_KINDS:
-        raise LinkError("only a bank account, card or loan can be joint")
+        raise LinkError("only a bank account, card or liability can be joint")
     try:
         my_share = round(fin(my_share), 2)
     except (TypeError, ValueError):
@@ -544,7 +544,7 @@ def joint_accept(db, me: str, jid: int, account_id: str, today=None) -> dict:
     if not a:
         raise KeyError(account_id)
     if a["kind"] not in JOINT_KINDS:
-        raise LinkError("only a bank account, card or loan can be joint")
+        raise LinkError("only a bank account, card or liability can be joint")
     if db.one("SELECT 1 FROM joint_accounts WHERE account_id=? AND id!=?", (account_id, jid)):
         raise LinkError("that account is already linked as joint")
     with db.tx() as c:
@@ -707,7 +707,7 @@ def _suggest(db, r: dict) -> list[dict]:
     taken = {x["account_id"] for x in db.all("SELECT account_id FROM joint_accounts WHERE account_id IS NOT NULL")}
     words = set(re.findall(r"[a-z]{3,}", (r["peer_name"] or "").lower()))
     scored = []
-    for a in db.all("SELECT * FROM accounts WHERE kind IN ('cash','credit','loan') ORDER BY institution, name"):
+    for a in db.all("SELECT * FROM accounts WHERE kind IN ('cash','credit','liability') ORDER BY institution, name"):
         if a["id"] in taken:
             continue
         s = (10 if r["peer_mask"] and a.get("mask") == r["peer_mask"] else 0) + len(words & set(re.findall(r"[a-z]{3,}", f"{a['name']} {a['institution']}".lower())))

@@ -302,23 +302,23 @@ def test_a_loan_paid_past_zero_and_a_closed_account_as_firefly_iii_6_7_9_shows_t
     ff.acct("1", 9, "Car loan (old asset)", balance="-23211.33", active=False)            # the account the connector switched off when the loan moved
     db = read(ff)
     acc = {a["name"]: a for a in db.all("SELECT * FROM accounts")}
-    assert (acc["Car loan"]["kind"], acc["Car loan"]["balance"]) == ("loan", 16250.0)
-    assert (acc["Line of credit"]["kind"], acc["Line of credit"]["balance"]) == ("loan", -3543.0)        # overpaid: not 3,543 more owed
+    assert (acc["Car loan"]["kind"], acc["Car loan"]["balance"]) == ("liability", 16250.0)
+    assert (acc["Line of credit"]["kind"], acc["Line of credit"]["balance"]) == ("liability", -3543.0)        # overpaid: not 3,543 more owed
     old = acc["Car loan (old asset) (closed)"]
     assert old["ff_closed"] == 1 and old["in_net_worth"] == 0
     titles = [a["title"] for a in ledger.alerts(db, TODAY)]
     assert not any("old asset" in t or "Car loan" in t for t in titles)                 # a switched-off account raises no "overdrawn"
 
 
-def test_net_worth_can_also_be_shown_without_loans(tmp_path):
+def test_net_worth_can_also_be_shown_without_liabilities(tmp_path):
     ff = card_world()                        # checking 2000, a card owing 300, a car loan owing 9000
     c = signed_in(app(tmp_path, ff))
     ov = c.get("/api/overview").json()
-    assert ov["net_worth"] == 2000 - 300 - 9000 and ov["net_worth_without_loans"] == 1700 and ov["net_worth_two"] is False
-    assert c.put("/api/settings", json={"nw_without_loans": "on"}).json()["nw_without_loans"] == "on"
+    assert ov["net_worth"] == 2000 - 300 - 9000 and ov["net_worth_without_liabilities"] == 1700 and ov["net_worth_two"] is False
+    assert c.put("/api/settings", json={"nw_without_liabilities": "on"}).json()["nw_without_liabilities"] == "on"
     assert c.get("/api/overview").json()["net_worth_two"] is True
     hist = c.get("/api/history").json()
-    assert hist and hist[-1]["net_worth"] == -7300 and hist[-1]["without_loans"] == 1700
+    assert hist and hist[-1]["net_worth"] == -7300 and hist[-1]["without_liabilities"] == 1700
 
 
 def test_budgets_are_suggested_from_the_typical_month_of_real_spending():
@@ -355,3 +355,42 @@ def test_the_investments_chart_groups_by_day_week_or_month(tmp_path):
     assert investments.history(db, ["a", "b"], "week", 10) == [{"date": "2026-10-26", "value": 100}, {"date": "2026-11-02", "value": 170}]
     assert investments.history(db, ["a", "b"], "month", 12) == [{"date": "2026-10", "value": 100}, {"date": "2026-11", "value": 170}]
     assert investments.history(db, ["a", "b"], "day", 2) == day[-2:]
+
+
+# ---------------------------------------------------------------- liabilities, as Firefly III names them
+def test_a_mortgage_is_a_liability_named_by_its_firefly_type_and_an_old_loan_row_is_moved_over(tmp_path):
+    ff = card_world()
+    ff.acct("1", 8, "House", type="liabilities", role=None, balance="-200000", debt_amount="200000", liability_type="mortgage", liability_direction="debit")
+    c = signed_in(app(tmp_path, ff))
+    acc = {a["name"]: a for a in c.get("/api/accounts").json()}
+    assert (acc["House"]["kind"], acc["House"]["subtype"], acc["House"]["balance"]) == ("liability", "mortgage", 200000.0)
+    ov = c.get("/api/overview").json()
+    assert ov["by_kind"]["liability"] == 209000 and ov["net_worth"] == 2000 - 300 - 209000 and ov["net_worth_without_liabilities"] == 1700
+    # a database from before the rename: "loan" rows and the old setting name are moved over when it opens
+    db = DB(str(tmp_path / "old.db"))
+    with db.tx() as x:
+        x.execute("INSERT INTO accounts(id,source,name,kind,balance) VALUES('own-1','manual','Old car','loan',5000)")
+        x.execute("INSERT INTO settings(key,value) VALUES('nw_without_loans','on')")
+    db.conn.close()
+    db = DB(str(tmp_path / "old.db"))
+    assert dict(db.one("SELECT kind, subtype FROM accounts WHERE id='own-1'")) == {"kind": "liability", "subtype": "loan"}
+    assert db.one("SELECT value FROM settings WHERE key='nw_without_liabilities'")["value"] == "on"
+
+
+def test_adding_a_liability_by_hand_takes_firefly_iiis_types_and_still_reads_loan(tmp_path):
+    c = signed_in(app(tmp_path, card_world()))
+    m = c.post("/api/accounts", json={"name": "House", "kind": "liability", "liability_type": "mortgage", "balance": 150000, "coinpile_only": True}).json()
+    assert (m["kind"], m["subtype"]) == ("liability", "mortgage")
+    old = c.post("/api/accounts", json={"name": "Truck", "kind": "loan", "balance": 8000, "coinpile_only": True}).json()
+    assert (old["kind"], old["subtype"]) == ("liability", "loan")                          # the old name still works
+    assert c.post("/api/accounts", json={"name": "X", "kind": "liability", "liability_type": "lease"}).status_code == 422
+    assert c.get("/api/overview").json()["net_worth"] == 2000 - 300 - 9000 - 150000 - 8000
+
+
+def test_a_liability_sent_to_firefly_iii_keeps_its_type(tmp_path):
+    ff = card_world()
+    c = signed_in(app(tmp_path, ff))
+    c.put("/api/settings", json={"ff_send_accounts": "on"})
+    assert c.post("/api/accounts", json={"name": "House", "kind": "liability", "liability_type": "mortgage", "balance": 1000}).status_code == 200
+    body = next(b for m, p, b in ff.writes if m == "POST" and p == "/accounts")
+    assert (body["type"], body["liability_type"], body["liability_direction"]) == ("liabilities", "mortgage", "debit")

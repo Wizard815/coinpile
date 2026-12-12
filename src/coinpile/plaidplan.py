@@ -42,7 +42,7 @@ def has_everyday(db, item_id: str) -> bool:
             if g == "everyday":
                 return True
             continue
-        if a["kind"] in ("credit", "loan") or (a["kind"] == "cash" and (a.get("subtype") or "").lower() not in SAVINGS):
+        if a["kind"] in ("credit", "liability") or (a["kind"] == "cash" and (a.get("subtype") or "").lower() not in SAVINGS):
             return True
     return False
 

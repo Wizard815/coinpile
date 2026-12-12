@@ -762,7 +762,7 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
 
     return [
         ("get_overview", "Net worth, balances by type, monthly subscription cost, the bills due in the next N days, and active alerts.", S({"days": {**INT, "description": "window for upcoming bills, default 30"}}), t_overview),
-        ("list_accounts", "Every account with id, institution, type (cash/credit/investment/loan), balance and minimum-balance alert threshold.", S({}), t_accounts),
+        ("list_accounts", "Every account with id, institution, type (cash/credit/investment/liability; subtype loan/debt/mortgage), balance and minimum-balance alert threshold.", S({}), t_accounts),
         ("search_transactions", "Search and total transactions (description, payee and notes; or by Firefly III tag or budget). Amounts are signed: negative = money out. Totals cover ALL matches even when the list is shorter.",
          S({"q": {**STR, "description": "words in the description"}, "account_id": STR, "category": {**STR, "description": "one or more category names, comma separated"}, "min_amount": {**NUM, "description": "magnitude, >= 0"}, "max_amount": NUM,
             "start": DATE, "end": DATE, "direction": {"type": "string", "enum": ["in", "out"]}, "limit": INT, "tag": {**STR, "description": "a Firefly III tag, e.g. tax-deductible"}, "budget": {**STR, "description": "a Firefly III budget name"}, "sort": {"type": "string", "enum": ["date_desc", "date_asc", "amount_desc", "amount_asc"]}}), t_search),

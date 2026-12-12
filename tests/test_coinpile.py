@@ -55,7 +55,7 @@ def test_the_local_copy_matches_firefly_iii():
     a = {r["id"]: r for r in db.all("SELECT * FROM accounts")}
     assert (a["ff:1"]["institution"], a["ff:1"]["name"], a["ff:1"]["mask"], a["ff:1"]["kind"], a["ff:1"]["balance"]) == ("Huntington", "Everyday Checking", "4821", "cash", 1200.5)
     assert a["ff:3"]["subtype"] == "savings" and a["ff:5"]["kind"] == "credit" and a["ff:5"]["balance"] == 250          # a card's balance is what you owe
-    assert a["ff:7"]["kind"] == "loan" and a["ff:7"]["balance"] == 9000
+    assert a["ff:7"]["kind"] == "liability" and a["ff:7"]["subtype"] == "loan" and a["ff:7"]["balance"] == 9000
     t = {r["id"]: r for r in db.all("SELECT * FROM transactions")}
     assert "ff:1" not in t                                                                                               # an opening balance is not money that moved
     assert t["ff:2"]["amount"] == 2500 and t["ff:3"]["amount"] == -82.4 and t["ff:4"]["account_id"] == "ff:5" and t["ff:4"]["category"] == "Misc"
