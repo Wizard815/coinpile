@@ -12,8 +12,8 @@ SKILLS = {
 Answer: one line verdict (on track / tight / short), then 3 to 5 bullets with numbers, then up to 2 next steps. Offer to save it as a note (write_note).
 """),
     "debt_payoff": ("A plan to pay off cards and loans: order, monthly amount, payoff dates and interest.", """
-1. list_accounts: every credit and loan account with its balance. Ask for the APR and minimum payment of any debt you do not know; never assume them.
-2. For each debt: loan_payoff with its minimum payment.
+1. list_accounts: every credit and liability account with its balance (and apr when Firefly III has it). Ask for the APR and minimum payment of any debt that has none; never assume them.
+2. For each debt: loan_payoff with its minimum payment (account_id reads its balance and Firefly III rate).
 3. Avalanche (highest APR first) saves the most interest; snowball (smallest balance first) gives quick wins. Work out the extra money per month
    from cashflow (average net) and say how much of it could go to debt.
 4. loan_payoff with extra_payment on the target debt: months sooner and interest saved.

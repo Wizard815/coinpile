@@ -125,6 +125,15 @@ making a second. A transaction you add twice on purpose is still two.
   shows under Liabilities, labelled with its Firefly III type. (Coinpile called these "loans" before; an older database is moved over
   on start, and the API still reads `kind: "loan"` as a liability.) A house or car's value is not a liability: add it to Firefly III
   as an asset account if you want it counted.
+- **Firefly III is the source.** Coinpile reads, and adds its own features on top of:
+  - a liability's interest rate (Firefly III's rate per day, month or year, shown as a yearly APR); the agent's payoff planner uses it
+    when given the account;
+  - a card's monthly payment day: shown on the account, with a reminder 5 days before while something is owed;
+  - Firefly III's account types: checking, savings, shared, cash wallet, and loan, debt or mortgage;
+  - Firefly III's budgets (Coinpile's per-category plan stays on top) and its rules (listed on Settings, Categories, next to
+    Coinpile's own, which only fill in what Firefly III left empty).
+  With the matching Send to Firefly III switch on, changes go back through Firefly III's API: Accounts sends an interest rate or
+  payment day you set on the account page, and Budgets lets you set a budget's limit for the month on the Budgets page.
 - **Net worth without liabilities.** Settings, General can also show net worth with liabilities left out: a second number on
   Overview, a dashed line on the chart, and `net_worth_without_liabilities` for Home Assistant (`net_worth_without_loans` still
   works). Credit cards always count.

@@ -100,6 +100,10 @@ class FakeFirefly:
             row = next(x for x in lims if x["id"] == parts[3])
             row["attributes"].update({"amount": b["amount"]})
             return httpx.Response(200, json={"data": row})
+        if parts[0] == "accounts" and len(parts) == 2 and method == "PUT":
+            row = next(x for x in d["accounts"] if x["id"] == parts[1])
+            row["attributes"].update(b)
+            return httpx.Response(200, json={"data": row})
         if p == "/accounts" and method == "POST":
             if any(a["attributes"]["name"] == b["name"] for a in d["accounts"]):
                 return httpx.Response(422, json={"message": "x", "errors": {"name": ["This account name is already in use."]}})
@@ -134,6 +138,8 @@ class FakeFirefly:
                 pts = getattr(self, "history", {}).get((u["id"], aid), {})
                 name = next((a["attributes"]["name"] for a in d["accounts"] if a["id"] == aid), "?")
                 return httpx.Response(200, json=[{"label": name, "currency_code": "USD", "period": "1D", "entries": {k + "T00:00:00+00:00": v for k, v in pts.items()}}])
+            elif p == "/rules":
+                rows = [{"type": "rules", "id": str(i + 1), "attributes": x} for i, x in enumerate(d.get("rules", []))]
             elif p == "/rule-groups":
                 rows = d.setdefault("rule_groups", [])
             elif p == "/piggy-banks":

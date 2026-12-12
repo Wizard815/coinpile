@@ -27,7 +27,7 @@ SPEC = {
     "refresh_minutes": ("int", False, "REFRESH_MINUTES"),
     "wh_cursor": ("str", False, ""),
     "ff_webhook_secret": ("str", True, ""), "ff_hook_key": ("str", False, ""), "ff_last_hook": ("str", False, ""),
-    "ff_send_goals": ("onoff", False, ""), "ff_send_piggies": ("onoff", False, ""), "ff_send_bills": ("onoff", False, ""), "ff_send_categories": ("onoff", False, ""), "ff_send_accounts": ("onoff", False, ""), "ff_last_refresh": ("str", False, ""), "ff_last_full": ("str", False, ""), "ff_last_error": ("str", False, ""),
+    "ff_send_goals": ("onoff", False, ""), "ff_send_piggies": ("onoff", False, ""), "ff_send_bills": ("onoff", False, ""), "ff_send_categories": ("onoff", False, ""), "ff_send_accounts": ("onoff", False, ""), "ff_send_budgets": ("onoff", False, ""), "ff_last_refresh": ("str", False, ""), "ff_last_full": ("str", False, ""), "ff_last_error": ("str", False, ""),
     "ai_categorize": ("onoff", False, ""), "ai_categorize_auto": ("onoff", False, ""),     # AI guesses for transactions no rule could place (costs model calls; off by default)
     "ai_categorize_since": ("str", False, ""),
     "model_calls": ("onoff", False, ""),          # the Model calls switch: off stops every model call for this person (chat, AI categories, trader)
@@ -40,7 +40,7 @@ SPEC = {
 
 
 # Out of the box Plaid is kept cheap: at most $5 a month and a modest daily call cap; each bank is asked on a schedule that suits what it holds (see plaidplan.py).
-DEFAULTS = {"plaid_budget_month": "5", "plaid_min_minutes": "0", "plaid_daily_cap": "300", "refresh_minutes": "10", "ff_send_goals": "off", "ff_send_piggies": "off", "ff_send_bills": "off", "ff_send_categories": "off", "ff_send_accounts": "off", "ai_categorize": "off", "ai_categorize_auto": "off", "nw_without_liabilities": "off"}
+DEFAULTS = {"plaid_budget_month": "5", "plaid_min_minutes": "0", "plaid_daily_cap": "300", "refresh_minutes": "10", "ff_send_goals": "off", "ff_send_piggies": "off", "ff_send_bills": "off", "ff_send_categories": "off", "ff_send_accounts": "off", "ff_send_budgets": "off", "ai_categorize": "off", "ai_categorize_auto": "off", "nw_without_liabilities": "off"}
 INTERNAL = {"ff_last_refresh", "ff_last_full", "ff_last_error", "currency"}
 
 

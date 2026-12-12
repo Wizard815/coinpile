@@ -440,6 +440,19 @@ def suggestions(db, today: date) -> list[dict]:
     return out
 
 
+def on_day(y: int, m: int, d: int) -> date:
+    """Day d of a month, or its last day when the month is shorter (a card due on the 31st is due on 30 April)."""
+    last = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)).day
+    return date(y, m, min(d, last))
+
+
+def next_due(anchor: str, today: date) -> date:
+    """The next payment day on or after today, for a monthly day taken from a date (Firefly III's monthly_payment_date)."""
+    d = int(str(anchor)[8:10])
+    this = on_day(today.year, today.month, d)
+    return this if this >= today else on_day(today.year + (today.month == 12), today.month % 12 + 1, d)
+
+
 def alerts(db, today: date) -> list[dict]:
     """Everything that needs attention, most urgent first. Each alert has a stable `key`: the same situation keeps the same key,
     which is how notifications avoid telling you twice."""
@@ -459,6 +472,15 @@ def _alerts(db, today: date) -> list[dict]:
         out.append({"kind": "bank_login", "key": f"bank_login:{it['item_id']}", "severity": "warning" if it["status"] == "expiring" else "critical",
                     "title": f"{it['institution'] or 'A bank'} {'was disconnected' if gone else 'needs you to sign in again' if it['status'] == 'error' else 'will need you to sign in again soon'}",
                     "detail": "Open Settings, Connect & import and press Relink. Until then its numbers are out of date." + (f" ({it['status_detail']})" if it.get("status_detail") else "")})
+    for a in db.all("SELECT * FROM accounts WHERE kind='credit' AND ff_due_date IS NOT NULL AND coalesce(ff_closed, 0) = 0"):
+        try:
+            due = next_due(a["ff_due_date"], today)
+        except ValueError:
+            continue
+        if (a["balance"] or 0) > 0.005 and (due - today).days <= 5:
+            n = (due - today).days
+            out.append({"kind": "card_due", "severity": "warning" if n <= 2 else "info", "title": f"{a['name']} payment due {'today' if n == 0 else 'tomorrow' if n == 1 else 'in ' + str(n) + ' days'}",
+                        "detail": f"{a['balance']:,.2f} owed, due {due.isoformat()} (the payment day set in Firefly III)", "account_id": a["id"], "date": due.isoformat()})
     for a in db.all("SELECT * FROM accounts"):
         bal = a["balance"]
         if bal is None or a["kind"] in OUT_KINDS or a["kind"] == "investment" or a.get("ff_closed"):         # switched off in Firefly III: no alerts about it

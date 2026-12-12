@@ -31,7 +31,7 @@ from coinpile.security import Throttle, check_password_strength, hash_password, 
 
 SESSION_DAYS = 30
 COOKIE = "coinpile"
-USER_KEYS = {"searx_url", "searx_insecure", "share", "rh_main_source", "rh_mcp_url", "refresh_minutes", "ff_webhook_secret", "ff_send_goals", "ff_send_piggies", "ff_send_bills", "ff_send_categories", "ff_send_accounts", "connector_url", "connector_name", "connector_token", "caldav_url", "caldav_user", "caldav_password",
+USER_KEYS = {"searx_url", "searx_insecure", "share", "rh_main_source", "rh_mcp_url", "refresh_minutes", "ff_webhook_secret", "ff_send_budgets", "ff_send_goals", "ff_send_piggies", "ff_send_bills", "ff_send_categories", "ff_send_accounts", "connector_url", "connector_name", "connector_token", "caldav_url", "caldav_user", "caldav_password",
              "notify_url", "notify_min_severity", "alert_missed", "alert_untracked", "alert_maturity_days", "agent_provider", "ai_categorize", "ai_categorize_auto", "nw_without_liabilities", "model_calls"}
 
 
@@ -1126,6 +1126,11 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
             return firefly.piggies(db)
 
         # ---- the Piggy banks page: Firefly III's piggy banks, read every refresh. Making and changing them is a separate opt-in switch.
+        class FfBudgetIn(BaseModel):
+            name: str
+            amount: float
+            month: str | None = None              # YYYY-MM, this month when left out
+
         class PiggyIn(BaseModel):
             name: str | None = None
             target: float | None = None          # 0 clears the target
@@ -1189,6 +1194,36 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
             """Firefly III's own budgets for a month (limits and spending), read live. Coinpile's per-category plan stays separate."""
             try:
                 return await run_in_threadpool(budgets_for, month or today().isoformat()[:7])
+            except firefly.FireflyError as e:
+                raise HTTPException(502, str(e))
+
+        def budget_set_do(b: FfBudgetIn) -> dict:
+            if not ctx.writer.on("budgets"):
+                raise HTTPException(409, "Coinpile only reads Firefly III budgets: switch on Settings, Send to Firefly III, Budgets to set them here")
+            name = (b.name or "").strip()
+            if not name or "\n" in name or b.amount < 0:
+                raise HTTPException(422, "a budget needs a name and an amount of 0 or more")
+            m = b.month or today().isoformat()[:7]
+            try:
+                first = date.fromisoformat(m + "-01")
+            except ValueError:
+                raise HTTPException(422, "month is YYYY-MM")
+            last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+            return firefly.set_budget_limit(ff_for(uid), name[:255], b.amount, first, last)
+
+        @app.put("/api/firefly/budgets")
+        async def ff_budget_set(b: FfBudgetIn):
+            """Set a Firefly III budget's limit for a month (made if Firefly III has none of that name). Firefly III stays the source."""
+            try:
+                return await run_in_threadpool(budget_set_do, b)
+            except firefly.FireflyError as e:
+                raise HTTPException(502, str(e))
+
+        @app.get("/api/firefly/rules")
+        async def ff_rules():
+            """Firefly III's own rules, read live, so they show next to Coinpile's. Firefly III runs them as transactions arrive."""
+            try:
+                return await run_in_threadpool(firefly.rules, ff_for(uid))
             except firefly.FireflyError as e:
                 raise HTTPException(502, str(e))
 

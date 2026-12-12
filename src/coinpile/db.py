@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS ff_goal_piggy(goal_id INTEGER PRIMARY KEY, piggy_id T
 
 
 COLUMNS = {  # added after the first release: (table, column) -> DDL fragment
+    ("accounts", "ff_apr"): "REAL", ("accounts", "ff_interest_period"): "TEXT", ("accounts", "ff_due_date"): "TEXT",     # from Firefly III: a liability's yearly rate, a card's payment day
     ("subscriptions", "every"): "INTEGER DEFAULT 1", ("subscriptions", "unit"): "TEXT DEFAULT 'month'",
     ("subscriptions", "account_id"): "TEXT", ("subscriptions", "payment_method"): "TEXT DEFAULT ''",
     ("subscriptions", "payer"): "TEXT DEFAULT 'me'", ("subscriptions", "payer_name"): "TEXT DEFAULT ''",

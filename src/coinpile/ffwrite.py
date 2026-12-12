@@ -19,7 +19,8 @@ from coinpile import firefly, importers, recur, settings as cfg
 
 RULE_GROUP = "Coinpile"
 MARK = "Kept in step by Coinpile (its goal of the same name)."      # in the notes of a piggy bank Coinpile made for a goal
-PARTS = {"piggies": "ff_send_goals", "piggy_banks": "ff_send_piggies", "bills": "ff_send_bills", "categories": "ff_send_categories", "accounts": "ff_send_accounts"}
+PARTS = {"piggies": "ff_send_goals", "piggy_banks": "ff_send_piggies", "bills": "ff_send_bills", "categories": "ff_send_categories", "accounts": "ff_send_accounts",
+         "budgets": "ff_send_budgets"}
 
 
 def bill_freq(every: int, unit: str) -> tuple[str, int] | None:
@@ -179,6 +180,17 @@ class Writer:
         d = self.ff().send("POST", "/accounts", body)
         self.after()
         return f"ff:{d['data']['id']}"
+
+    def set_account_terms(self, aid: str, row: dict, apr: float | None, due_date: str | None) -> None:
+        """A liability's yearly interest rate, or a card's payment day, written into the Firefly III account (it stays the source)."""
+        body: dict = {}
+        if apr is not None:
+            body.update({"interest": f"{apr:.4f}", "interest_period": "yearly", "liability_type": row.get("subtype") or "loan"})
+        if due_date is not None:
+            body.update({"account_role": "ccAsset", "credit_card_type": "monthlyFull", "monthly_payment_date": due_date})
+        if body:
+            self.ff().send("PUT", f"/accounts/{aid[3:]}", body)
+            self.after()
 
     # ---------------- subscriptions <-> bills
     def _bill_body(self, s: dict) -> dict | None:
