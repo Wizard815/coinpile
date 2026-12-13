@@ -40,7 +40,8 @@ class Sub(BaseModel):
 class AccountIn(BaseModel):
     name: str | None = None
     institution: str | None = None
-    kind: str | None = None
+    kind: str | None = None                # cash | credit | investment | liability ("loan" is read as liability)
+    liability_type: str | None = None      # a liability: loan, debt or mortgage, as Firefly III names them (default loan)
     balance: float | None = None
     min_balance: float | None = None
     savings_mode: str | None = None        # auto | yes | no: does this account count as savings?
@@ -53,6 +54,8 @@ class AccountIn(BaseModel):
     category: str | None = None            # what the account is for ("" clears it): Checking, Bills, Savings, Emergency fund...
     pinned: bool | None = None             # show its balance on the Overview
     in_totals: bool | None = None          # false: keep showing it, but leave it out of net worth and the totals (e.g. an account that is the sum of others)
+    apr: float | None = None              # a liability's yearly interest rate (-1 clears); Firefly III's own when it has one
+    due_day: int | None = None             # a card's payment day of the month, 1-31 (0 clears)
     joint_with: str | None = None          # "" clears; the other person who also links this account
     my_share: float | None = None          # percent of its balance that is mine (joint accounts); -1 clears
     coinpile_only: bool = False            # with "send accounts to Firefly III" on: keep this new one in Coinpile anyway
@@ -89,7 +92,21 @@ class NoteIn(BaseModel):
     piggy_id: str | None = None         # the Firefly III piggy bank (goal) this note is about
 
 
-KINDS = {"cash", "credit", "investment", "loan"}
+KINDS = {"cash", "credit", "investment", "liability"}
+LIABILITY_TYPES = {"loan", "debt", "mortgage"}           # Firefly III's liability types
+
+
+def kind_of(a) -> str:
+    """The account kind asked for. "loan" was Coinpile's old name for a liability, so an older client or a model saying it still works."""
+    k = (a.kind or "cash").strip().lower()
+    return "liability" if k in ("loan", "liabilities", "debt", "mortgage") else k
+
+
+def liability_type_of(a) -> str:
+    t = (a.liability_type or (a.kind if (a.kind or "").lower() in LIABILITY_TYPES else "") or "loan").strip().lower()
+    if t not in LIABILITY_TYPES:
+        raise HTTPException(422, f"liability_type must be one of {sorted(LIABILITY_TYPES)}")
+    return t
 SAVINGS_KINDS = {"savings", "cd", "money_market", "bond", "hsa", "529", "cash", "other"}
 
 
@@ -192,19 +209,21 @@ def register(app, ctx):
         auth(request)
         if not a.name:
             bad("name required")
-        if (a.kind or "cash") not in KINDS:
+        kind = kind_of(a)
+        if kind not in KINDS:
             bad(f"kind must be one of {sorted(KINDS)}")
+        sub = liability_type_of(a) if kind == "liability" else None
         if sends("accounts") and not a.coinpile_only:
-            aid = in_firefly(W.add_account, a.name, a.institution, a.kind or "cash", a.balance)
+            aid = in_firefly(W.add_account, a.name, a.institution, kind, a.balance, sub)
             if a.min_balance is not None:
                 with store.tx() as c:
                     c.execute("UPDATE accounts SET min_balance=? WHERE id=?", (a.min_balance, aid))
             return store.one("SELECT * FROM accounts WHERE id=?", (aid,))
         aid = f"own-{uuid.uuid4().hex[:8]}"
         with store.tx() as c:
-            c.execute("INSERT INTO accounts(id,source,institution,name,kind,balance,min_balance,updated) VALUES(?,?,?,?,?,?,?,?)",
-                      (aid, "manual", a.institution or "Manual", a.name, a.kind or "cash", a.balance, a.min_balance, sync.now()))
-        sync.record_balance(store, aid, a.name, a.balance, a.kind or "cash")
+            c.execute("INSERT INTO accounts(id,source,institution,name,kind,subtype,balance,min_balance,updated) VALUES(?,?,?,?,?,?,?,?,?)",
+                      (aid, "manual", a.institution or "Manual", a.name, kind, sub, a.balance, a.min_balance, sync.now()))
+        sync.record_balance(store, aid, a.name, a.balance, kind)
         return store.one("SELECT * FROM accounts WHERE id=?", (aid,))
 
     @app.get("/api/accounts/{aid}")
@@ -239,6 +258,24 @@ def register(app, ctx):
                 date_ok(getattr(a, f), f)
         if a.apy is not None and a.apy > 100:
             bad("apy is a yearly percentage, 0-100")
+        if a.apr is not None and (row["kind"] != "liability" or a.apr > 100):
+            bad("apr is a liability's yearly percentage, 0-100")
+        if a.due_day is not None and (row["kind"] != "credit" or not 0 <= a.due_day <= 31):
+            bad("due_day is a card's payment day, 1-31 (0 clears)")
+        due = None
+        if a.due_day:
+            t = ctx.today()
+            due = ledger.on_day(t.year, t.month, a.due_day).isoformat()        # this month's payment day (Firefly III keeps a date and uses its day)
+        if (a.apr is not None or a.due_day is not None) and row["source"] == "firefly":
+            if not sends("accounts"):
+                bad("this account's interest rate and payment day come from Firefly III: change them there, or switch on Settings, Send to Firefly III, Accounts", 409)
+            in_firefly(W.set_account_terms, aid, row, a.apr if a.apr is not None and a.apr >= 0 else None, due)
+        elif a.apr is not None or a.due_day is not None:
+            with store.tx() as c:
+                if a.apr is not None:
+                    c.execute("UPDATE accounts SET ff_apr=? WHERE id=?", (a.apr if a.apr >= 0 else None, aid))
+                if a.due_day is not None:
+                    c.execute("UPDATE accounts SET ff_due_date=? WHERE id=?", (due, aid))
         with store.tx() as c:
             if a.savings_mode:
                 c.execute("UPDATE accounts SET savings_pool=? WHERE id=?", ({"auto": None, "yes": 1, "no": 0}[a.savings_mode], aid))
@@ -263,8 +300,8 @@ def register(app, ctx):
                 tied = store.one("SELECT peer FROM joint_accounts WHERE account_id=? AND state='active'", (aid,))
                 if tied:                                     # the split was agreed with them: one side cannot change it alone
                     bad(f"this account is tied as joint with {tied['peer']}: end that under Settings, Sharing to change the split", 409)
-                if row["kind"] not in ("cash", "credit", "loan"):
-                    bad("only a bank account, card or loan can be joint")
+                if row["kind"] not in ("cash", "credit", "liability"):
+                    bad("only a bank account, card or liability can be joint")
             if a.joint_with is not None:
                 c.execute("UPDATE accounts SET joint_with=? WHERE id=?", (a.joint_with.strip().lower()[:32] or None, aid))
             if a.my_share is not None:
@@ -284,9 +321,10 @@ def register(app, ctx):
                 if a.institution:
                     c.execute("UPDATE accounts SET institution=? WHERE id=?", (a.institution, aid))
                 if a.kind:
-                    if a.kind not in KINDS:
+                    kind = kind_of(a)
+                    if kind not in KINDS:
                         bad(f"kind must be one of {sorted(KINDS)}")
-                    c.execute("UPDATE accounts SET kind=? WHERE id=?", (a.kind, aid))
+                    c.execute("UPDATE accounts SET kind=?, subtype=? WHERE id=?", (kind, liability_type_of(a) if kind == "liability" else None, aid))
                 if a.balance is not None:
                     c.execute("UPDATE accounts SET balance=?, updated=? WHERE id=?", (a.balance, sync.now(), aid))
         if manual and a.balance is not None:

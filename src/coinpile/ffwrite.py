@@ -19,7 +19,8 @@ from coinpile import firefly, importers, recur, settings as cfg
 
 RULE_GROUP = "Coinpile"
 MARK = "Kept in step by Coinpile (its goal of the same name)."      # in the notes of a piggy bank Coinpile made for a goal
-PARTS = {"piggies": "ff_send_goals", "piggy_banks": "ff_send_piggies", "bills": "ff_send_bills", "categories": "ff_send_categories", "accounts": "ff_send_accounts"}
+PARTS = {"piggies": "ff_send_goals", "piggy_banks": "ff_send_piggies", "bills": "ff_send_bills", "categories": "ff_send_categories", "accounts": "ff_send_accounts",
+         "budgets": "ff_send_budgets"}
 
 
 def bill_freq(every: int, unit: str) -> tuple[str, int] | None:
@@ -164,21 +165,32 @@ class Writer:
         return {"format": source, "rows": len(rows), "added": added, "already_there": skipped, "errors": errors, "balance_in_file": bal}
 
     # ---------------- accounts
-    def add_account(self, name: str, institution: str | None, kind: str, balance: float | None) -> str:
+    def add_account(self, name: str, institution: str | None, kind: str, balance: float | None, liability_type: str | None = None) -> str:
         full = f"{institution} - {name}" if institution and institution.lower() not in ("manual", "") else name
         today = self.today().isoformat()
         body = {"name": full[:1024], "currency_code": cfg.get(self.db, "currency") or "USD", "active": True, "include_net_worth": True}
         if kind == "credit":
             body.update({"type": "asset", "account_role": "ccAsset", "credit_card_type": "monthlyFull", "monthly_payment_date": today,
                          "opening_balance": f"{-abs(balance or 0):.2f}", "opening_balance_date": today})
-        elif kind == "loan":
-            body.update({"type": "liabilities", "liability_type": "loan", "liability_direction": "debit", "opening_balance": f"{-abs(balance or 0):.2f}",
+        elif kind == "liability":
+            body.update({"type": "liabilities", "liability_type": liability_type or "loan", "liability_direction": "debit", "opening_balance": f"{-abs(balance or 0):.2f}",
                          "opening_balance_date": today, "interest": "0", "interest_period": "monthly"})
         else:
             body.update({"type": "asset", "account_role": "defaultAsset", "opening_balance": f"{balance or 0:.2f}", "opening_balance_date": today})
         d = self.ff().send("POST", "/accounts", body)
         self.after()
         return f"ff:{d['data']['id']}"
+
+    def set_account_terms(self, aid: str, row: dict, apr: float | None, due_date: str | None) -> None:
+        """A liability's yearly interest rate, or a card's payment day, written into the Firefly III account (it stays the source)."""
+        body: dict = {}
+        if apr is not None:
+            body.update({"interest": f"{apr:.4f}", "interest_period": "yearly", "liability_type": row.get("subtype") or "loan"})
+        if due_date is not None:
+            body.update({"account_role": "ccAsset", "credit_card_type": "monthlyFull", "monthly_payment_date": due_date})
+        if body:
+            self.ff().send("PUT", f"/accounts/{aid[3:]}", body)
+            self.after()
 
     # ---------------- subscriptions <-> bills
     def _bill_body(self, s: dict) -> dict | None:

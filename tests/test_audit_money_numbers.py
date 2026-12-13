@@ -197,5 +197,5 @@ def test_a_loan_marked_i_owe_this_debt_is_a_loan_and_one_marked_i_am_owed_is_you
     ff.acct("1", 3, "Loan to Bob", type="liabilities", role=None, balance="500", debt_amount="500", liability_type="loan", liability_direction="credit")
     db = read(ff, T)
     k = {r["name"]: (r["kind"], r["balance"]) for r in db.all("SELECT name, kind, balance FROM accounts")}
-    assert k["Car loan"] == ("loan", 13637.35) and k["Loan to Bob"][0] == "cash"
+    assert k["Car loan"] == ("liability", 13637.35) and k["Loan to Bob"][0] == "cash"
     assert not any("overdrawn" in a["title"] for a in ledger.overview(db, 30, T)["alerts"])

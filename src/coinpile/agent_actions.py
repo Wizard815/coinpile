@@ -58,7 +58,7 @@ def acct(ctx, aid, firefly_only=True) -> dict:
 
 def holds_money(a: dict) -> dict:
     if a.get("kind") != "cash":
-        raise Refused("a piggy bank lives in a bank account that holds money (not a card, loan or investment account)")
+        raise Refused("a piggy bank lives in a bank account that holds money (not a card, liability or investment account)")
     return a
 
 
@@ -239,7 +239,7 @@ def p_bank_match(ctx, a):
     d = next((x for x in _bank_problems(ctx)["balance_differs"] if x["account_id"] == str(a.get("account_id") or "")), None)
     if not d:
         raise Refused("that account's Firefly III balance does not differ (give account_id from bank_problems' balance_differs)")
-    owed = d.get("kind") in ("credit", "loan")
+    owed = d.get("kind") in ("credit", "liability")
     bank = -abs(float(d["bank_says"] or 0)) if owed else float(d["bank_says"] or 0)
     return ({"account_id": d["account_id"]},
             f"Match {d['account']} in Firefly III to the bank: Firefly III says {float(d['firefly_says'] or 0):,.2f}, the bank {bank:,.2f}. "

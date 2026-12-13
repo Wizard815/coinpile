@@ -55,7 +55,7 @@ def test_the_local_copy_matches_firefly_iii():
     a = {r["id"]: r for r in db.all("SELECT * FROM accounts")}
     assert (a["ff:1"]["institution"], a["ff:1"]["name"], a["ff:1"]["mask"], a["ff:1"]["kind"], a["ff:1"]["balance"]) == ("Huntington", "Everyday Checking", "4821", "cash", 1200.5)
     assert a["ff:3"]["subtype"] == "savings" and a["ff:5"]["kind"] == "credit" and a["ff:5"]["balance"] == 250          # a card's balance is what you owe
-    assert a["ff:7"]["kind"] == "loan" and a["ff:7"]["balance"] == 9000
+    assert a["ff:7"]["kind"] == "liability" and a["ff:7"]["subtype"] == "loan" and a["ff:7"]["balance"] == 9000
     t = {r["id"]: r for r in db.all("SELECT * FROM transactions")}
     assert "ff:1" not in t                                                                                               # an opening balance is not money that moved
     assert t["ff:2"]["amount"] == 2500 and t["ff:3"]["amount"] == -82.4 and t["ff:4"]["account_id"] == "ff:5" and t["ff:4"]["category"] == "Misc"
@@ -355,13 +355,14 @@ def test_a_robinhood_connector_with_a_value_adds_an_investment_account(tmp_path,
 def test_nothing_is_sent_to_firefly_iii_until_each_part_is_switched_on(tmp_path):
     ff = world()
     c = signed_in(app(tmp_path, ff))
-    assert c.get("/api/status").json()["sends"] == {"piggies": False, "piggy_banks": False, "bills": False, "categories": False, "accounts": False}
+    assert c.get("/api/status").json()["sends"] == {"piggies": False, "piggy_banks": False, "bills": False, "categories": False, "accounts": False, "budgets": False}
     g = c.post("/api/goals", json={"name": "Roof", "target": 3000}).json()
     c.post(f"/api/goals/{g['id']}/allocate", json={"place": "a:ff:3", "amount": 1000})
     c.post("/api/subscriptions", json={"name": "Hulu", "amount": 9.99, "next_date": "2026-11-25", "cycle": "monthly"})
     assert c.put("/api/transactions/ff:3/category", json={"category": "Food"}).status_code == 409
     assert c.post("/api/transactions", json={"account_id": "ff:1", "date": "2026-11-09", "name": "x", "amount": -1}).status_code == 409
     assert c.post("/api/accounts", json={"name": "Jar", "kind": "cash", "balance": 5}).json()["source"] == "manual"
+    assert c.put("/api/firefly/budgets", json={"name": "Food", "amount": 100}).status_code == 409
     assert not getattr(ff, "writes", [])
 
 

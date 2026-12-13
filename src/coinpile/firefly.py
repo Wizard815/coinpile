@@ -85,7 +85,7 @@ class Firefly:
 
 
 # ---------------------------------------------------------------- accounts
-ROLE = {"defaultAsset": ("cash", "checking"), "sharedAsset": ("cash", "checking"), "savingAsset": ("cash", "savings"), "cashWalletAsset": ("cash", "cash"), "ccAsset": ("credit", "credit card")}
+ROLE = {"defaultAsset": ("cash", "checking"), "sharedAsset": ("cash", "shared"), "savingAsset": ("cash", "savings"), "cashWalletAsset": ("cash", "cash"), "ccAsset": ("credit", "credit card")}
 MASK = re.compile(r"\s*(?:••|\.\.\.|x{2,}|\*{2,})\s*(\d{2,6})\s*$", re.I)
 
 
@@ -134,7 +134,7 @@ def account_row(a: dict, primary: str | None = None) -> dict | None:
         if kind == "credit":
             bal, nat = -bal, -nat                        # Firefly III: owed on a card is negative; here a card's balance is what you owe
     elif typ in ("liabilities", "liability", "loan", "debt", "mortgage"):
-        kind, subtype = "loan", at.get("liability_type") or "loan"
+        kind, subtype = "liability", at.get("liability_type") or "loan"        # Firefly III's own type: loan, debt or mortgage
         # Firefly III: "debit" is "I owe this debt to somebody else" (a loan), "credit" is "I am owed this debt" (checked against 6.7.9's own labels).
         # A liability with no direction (older Firefly III) is a debt you owe.
         owe = (at.get("liability_direction") or "debit") != "credit"
@@ -151,7 +151,13 @@ def account_row(a: dict, primary: str | None = None) -> dict | None:
             kind, subtype = "cash", "owed to you"                # money someone owes you counts for you
     else:
         return None
-    return {"id": f"ff:{a['id']}", "ff_id": str(a["id"]), "institution": inst, "name": name + (" (closed)" if closed else ""), "mask": mask, "kind": kind, "subtype": subtype,
+    # Firefly III's interest on a liability is a rate per period (day, month or year): kept as a yearly rate for the payoff planner
+    rate, per = _num(at.get("interest")), (at.get("interest_period") or "").lower()
+    apr = round(rate * {"daily": 365, "monthly": 12}.get(per, 1), 4) if kind == "liability" and at.get("interest") not in (None, "") else None
+    # a card's monthly payment day, from Firefly III's credit card settings
+    due = str(at.get("monthly_payment_date") or "")[:10] if kind == "credit" else ""
+    return {"apr": apr, "interest_period": per or None if apr is not None else None, "due_date": due or None,
+            "id": f"ff:{a['id']}", "ff_id": str(a["id"]), "institution": inst, "name": name + (" (closed)" if closed else ""), "mask": mask, "kind": kind, "subtype": subtype,
             "balance": round(bal, 2), "currency": cur or "USD", "own_currency": own,
             "native_balance": round(nat, 2) if conv else None, "native_currency": own if conv else None,
             "in_net_worth": 0 if at.get("include_net_worth") is False or closed else 1, "notes": at.get("notes") or "", "closed": int(closed)}
@@ -174,12 +180,13 @@ def sync_accounts(db, ff: Firefly) -> dict[str, dict]:
         cfg.set_value(db, "currency", primary)
     with db.tx() as c:
         for r in rows.values():
-            c.execute("""INSERT INTO accounts(id,item_id,source,institution,name,kind,balance,currency,updated,subtype,mask,native_balance,native_currency,in_net_worth,ff_closed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            c.execute("""INSERT INTO accounts(id,item_id,source,institution,name,kind,balance,currency,updated,subtype,mask,native_balance,native_currency,in_net_worth,ff_closed,ff_apr,ff_interest_period,ff_due_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                          ON CONFLICT(id) DO UPDATE SET institution=excluded.institution,name=excluded.name,kind=excluded.kind,balance=excluded.balance,
                          currency=excluded.currency,updated=excluded.updated,subtype=excluded.subtype,mask=excluded.mask,native_balance=excluded.native_balance,
-                         native_currency=excluded.native_currency,in_net_worth=excluded.in_net_worth,ff_closed=excluded.ff_closed""",
+                         native_currency=excluded.native_currency,in_net_worth=excluded.in_net_worth,ff_closed=excluded.ff_closed,
+                         ff_apr=excluded.ff_apr,ff_interest_period=excluded.ff_interest_period,ff_due_date=excluded.ff_due_date""",
                       (r["id"], None, "firefly", r["institution"], r["name"], r["kind"], r["balance"], r["currency"], sync.now(), r["subtype"], r["mask"],
-                       r["native_balance"], r["native_currency"], r["in_net_worth"], r["closed"]))
+                       r["native_balance"], r["native_currency"], r["in_net_worth"], r["closed"], r["apr"], r["interest_period"], r["due_date"]))
         gone = [x["id"] for x in db.all("SELECT id FROM accounts WHERE source='firefly'") if x["id"][3:] not in rows]
         if gone and not rows:
             raise FireflyError("Firefly III answered with no accounts at all: nothing was changed here (if you really removed them all, use Forget me)")
@@ -242,8 +249,8 @@ def tx_rows(group: dict, mine, primary: str | None = None) -> list[dict]:
             if aid not in mine:
                 continue
             amt, cur, nat, ncur = _leg_money(s, cur_of(aid), primary)
-            if sign == 1 and own_cat is None and cat == "Income" and isinstance(mine, dict) and (mine.get(aid) or {}).get("kind") == "loan":
-                cat = "Transfer"                        # money into a loan pays it down: never income, and nothing to categorize
+            if sign == 1 and own_cat is None and cat == "Income" and isinstance(mine, dict) and (mine.get(aid) or {}).get("kind") == "liability":
+                cat = "Transfer"                        # money into a liability pays it down: never income, and nothing to categorize
             out.append({**base, "id": f"ff:{jid}" + (suffix if both else ""), "account_id": f"ff:{aid}", "amount": sign * amt, "currency": cur or "USD",
                         "native_amount": sign * nat if nat is not None else None, "native_currency": ncur,
                         "name": s.get("description") or s.get(fallback) or "", "category": cat, "payee": (s.get(fallback) or None),
@@ -445,7 +452,7 @@ def sync_history(db, ff: Firefly, accounts: dict, today: date, days: int = HISTO
         rows, prev = [], None
         for day, v in sorted(entries.items() if isinstance(entries, dict) else []):
             bal = _num(v)
-            bal = -bal if a["kind"] == "credit" else abs(bal) if a["kind"] == "loan" else bal
+            bal = -bal if a["kind"] == "credit" else abs(bal) if a["kind"] == "liability" else bal
             bal = round(bal, 2)
             if prev is None and bal == 0:
                 continue                                     # before the account existed
@@ -595,6 +602,19 @@ def budgets(ff: Firefly, start: date, end: date) -> list[dict]:
         lim = limits.get(str(b["id"])) or auto or None
         out.append({"prorated": str(b["id"]) in part or bool(not limits.get(str(b["id"])) and auto and (at.get("auto_budget_period") or "monthly") != "monthly"), "id": str(b["id"]), "name": at.get("name") or f"Budget {b['id']}", "limit": round(lim, 2) if lim else None, "spent": round(spent, 2),
                     "left": round(lim - spent, 2) if lim else None, "pct": round(spent / lim, 3) if lim else None, "auto": at.get("auto_budget_type") or None})
+    return out
+
+
+def rules(ff: Firefly) -> list[dict]:
+    """Firefly III's rules in plain words: group, title, what starts them, when they match and what they do."""
+    groups = {str(g["id"]): (g.get("attributes") or {}).get("title") or "" for g in ff.pages("/rule-groups")}
+    out = []
+    for r in ff.pages("/rules"):
+        at = r.get("attributes") or {}
+        part = lambda k: [f"{x.get('type')} {x.get('value') or ''}".strip() for x in (at.get(k) or []) if isinstance(x, dict) and x.get("active", True) is not False]     # noqa: E731
+        out.append({"id": str(r["id"]), "group": groups.get(str(at.get("rule_group_id")), ""), "title": at.get("title") or "", "active": at.get("active", True) is not False,
+                    "when": at.get("trigger") or "", "all": bool(at.get("strict", True)), "triggers": part("triggers"), "actions": part("actions"),
+                    "coinpile": groups.get(str(at.get("rule_group_id")), "") == "Coinpile"})
     return out
 
 

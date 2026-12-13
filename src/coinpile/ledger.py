@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from coinpile import recur, settings as cfg
 
-OUT_KINDS = {"credit", "loan"}
+OUT_KINDS = {"credit", "liability"}      # what you owe: Firefly III's liabilities (loan, debt, mortgage) and credit cards
 
 
 def d(s) -> date:
@@ -60,7 +60,7 @@ def rule_category(db, name: str, amount: float, plaid_cat: str | None = None, ac
         if r["pattern"].lower() in low:
             return r["category"]
     # Money arriving on a card or loan is a payment toward the debt, not income and not new money: the other side of a transfer.
-    if account_kind in ("credit", "loan") and amount > 0 and plaid_cat and plaid_cat.startswith(("LOAN_PAYMENTS", "TRANSFER")):
+    if account_kind in ("credit", "liability") and amount > 0 and plaid_cat and plaid_cat.startswith(("LOAN_PAYMENTS", "TRANSFER")):
         return "Transfer"
     if plaid_cat:
         for key in (plaid_cat, plaid_cat.split("_")[0]):
@@ -349,12 +349,12 @@ def savings_summary(db, today: date) -> dict:
 
 
 # ------------------------------------------------------------------ net worth, projection, alerts
-def net_worth(db, today: date | None = None, loans: bool = True) -> float:
-    """Everything you own minus what you owe. loans=False leaves loans (car, student, mortgage) out; credit cards still count."""
+def net_worth(db, today: date | None = None, liabilities: bool = True) -> float:
+    """Everything you own minus what you owe. liabilities=False leaves Firefly III's liabilities (loans, mortgages, debts) out; credit cards still count."""
     total = 0.0
     w, wa = in_main(db)
     for a in db.all(f"SELECT kind, balance, my_share FROM accounts WHERE " + COUNTED + f" AND {w}", wa):     # Firefly III's "include in net worth" off
-        if not loans and a["kind"] == "loan":
+        if not liabilities and a["kind"] == "liability":
             continue
         total += mine(a) * (-1 if a["kind"] in OUT_KINDS else 1)
     for s in db.all("SELECT * FROM savings WHERE active=1 AND (account_id IS NULL OR account_id='')"):
@@ -394,10 +394,10 @@ def project_balance(db, days: int, today: date, account_ids: list[str] | None = 
 
 
 def recurring_found(db, today: date, account_id: str | None = None, days: int = 800, loose: bool = False) -> list[dict]:
-    # Interest accruing on a loan and transfers between your own accounts repeat on a schedule but are not subscriptions or income.
+    # Interest accruing on a liability and transfers between your own accounts repeat on a schedule but are not subscriptions or income.
     # Payments Firefly III already links to one of its bills are that bill: never suggested again under another name.
     rows = db.all("SELECT t.id, t.account_id, t.date, t.name, t.amount FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id LEFT JOIN categories c ON c.name=t.category "
-                  "WHERE t.date >= ? AND coalesce(a.kind,'') != 'loan' AND coalesce(t.category,'') != 'Transfer' AND coalesce(c.kind,'') != 'transfer' "
+                  "WHERE t.date >= ? AND coalesce(a.kind,'') != 'liability' AND coalesce(t.category,'') != 'Transfer' AND coalesce(c.kind,'') != 'transfer' "
                   "AND coalesce(t.ff_bill,'') = ''" + (" AND t.account_id=?" if account_id else "") + " ORDER BY t.date",
                   ((today - timedelta(days=days)).isoformat(),) + ((account_id,) if account_id else ()))
     return recur.detect(rows, today, loose)
@@ -440,6 +440,19 @@ def suggestions(db, today: date) -> list[dict]:
     return out
 
 
+def on_day(y: int, m: int, d: int) -> date:
+    """Day d of a month, or its last day when the month is shorter (a card due on the 31st is due on 30 April)."""
+    last = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)).day
+    return date(y, m, min(d, last))
+
+
+def next_due(anchor: str, today: date) -> date:
+    """The next payment day on or after today, for a monthly day taken from a date (Firefly III's monthly_payment_date)."""
+    d = int(str(anchor)[8:10])
+    this = on_day(today.year, today.month, d)
+    return this if this >= today else on_day(today.year + (today.month == 12), today.month % 12 + 1, d)
+
+
 def alerts(db, today: date) -> list[dict]:
     """Everything that needs attention, most urgent first. Each alert has a stable `key`: the same situation keeps the same key,
     which is how notifications avoid telling you twice."""
@@ -459,6 +472,15 @@ def _alerts(db, today: date) -> list[dict]:
         out.append({"kind": "bank_login", "key": f"bank_login:{it['item_id']}", "severity": "warning" if it["status"] == "expiring" else "critical",
                     "title": f"{it['institution'] or 'A bank'} {'was disconnected' if gone else 'needs you to sign in again' if it['status'] == 'error' else 'will need you to sign in again soon'}",
                     "detail": "Open Settings, Connect & import and press Relink. Until then its numbers are out of date." + (f" ({it['status_detail']})" if it.get("status_detail") else "")})
+    for a in db.all("SELECT * FROM accounts WHERE kind='credit' AND ff_due_date IS NOT NULL AND coalesce(ff_closed, 0) = 0"):
+        try:
+            due = next_due(a["ff_due_date"], today)
+        except ValueError:
+            continue
+        if (a["balance"] or 0) > 0.005 and (due - today).days <= 5:
+            n = (due - today).days
+            out.append({"kind": "card_due", "severity": "warning" if n <= 2 else "info", "title": f"{a['name']} payment due {'today' if n == 0 else 'tomorrow' if n == 1 else 'in ' + str(n) + ' days'}",
+                        "detail": f"{a['balance']:,.2f} owed, due {due.isoformat()} (the payment day set in Firefly III)", "account_id": a["id"], "date": due.isoformat()})
     for a in db.all("SELECT * FROM accounts"):
         bal = a["balance"]
         if bal is None or a["kind"] in OUT_KINDS or a["kind"] == "investment" or a.get("ff_closed"):         # switched off in Firefly III: no alerts about it
@@ -553,7 +575,7 @@ def overview(db, days: int, today: date) -> dict:
     up = upcoming(db, days, today)
     subs = db.all("SELECT * FROM subscriptions WHERE active=1")
     monthly = sum(sub_view(s, today, main_currency(db))["monthly"] for s in subs)
-    return {"net_worth": net_worth(db), "net_worth_without_loans": net_worth(db, loans=False), "net_worth_two": cfg.get(db, "nw_without_loans") == "on", "currency": cfg.get(db, "currency") or "USD", "by_kind": by_kind, "accounts": accts, "subscriptions_monthly": round(monthly, 2), "upcoming": up,
+    return {"net_worth": net_worth(db), "net_worth_without_liabilities": net_worth(db, liabilities=False), "net_worth_two": cfg.get(db, "nw_without_liabilities") == "on", "currency": cfg.get(db, "currency") or "USD", "by_kind": by_kind, "accounts": accts, "subscriptions_monthly": round(monthly, 2), "upcoming": up,
             "events": db.all("SELECT * FROM events ORDER BY ts DESC LIMIT 10"), "alerts": alerts(db, today), "savings_total": gv["total"], "savings_free": gv["free"], "goals_needed": gv["needed"]}
 
 
@@ -646,19 +668,19 @@ def net_worth_history(store) -> list[dict]:
     # Only accounts that count today (as net worth does): a removed account, or one left out of net worth in Firefly III, must not be carried forward.
     w, wa = in_main(store)
     accts = {a["id"]: a for a in store.all(f"SELECT id, kind, my_share FROM accounts WHERE " + COUNTED + f" AND {w}", wa)}
-    sign = {"credit": -1, "loan": -1}
-    last, by_day, no_loans = {}, {}, {}
+    sign = {"credit": -1, "liability": -1}
+    last, by_day, no_liab = {}, {}, {}
     for r in store.all("SELECT * FROM snapshots ORDER BY ts"):
         a = accts.get(r["account_id"])
         if not a or r["balance"] is None:
             continue
         last[r["account_id"]] = r["balance"] * (100.0 if a["my_share"] is None else a["my_share"]) / 100 * sign.get(a["kind"], 1)
         by_day[r["ts"][:10]] = round(sum(last.values()), 2)
-        no_loans[r["ts"][:10]] = round(sum(v for k, v in last.items() if accts[k]["kind"] != "loan"), 2)
+        no_liab[r["ts"][:10]] = round(sum(v for k, v in last.items() if accts[k]["kind"] != "liability"), 2)
     # savings you keep by hand (a CD, a jar) count in net worth too: from the day they were opened, at their current value
     manual = store.all("SELECT balance, opened FROM savings WHERE active=1 AND (account_id IS NULL OR account_id='')")
     extra = lambda d: sum((m["balance"] or 0) for m in manual if not m["opened"] or m["opened"] <= d)       # noqa: E731
-    return [{"date": d, "net_worth": round(v + extra(d), 2), "without_loans": round(no_loans[d] + extra(d), 2)} for d, v in by_day.items()]
+    return [{"date": d, "net_worth": round(v + extra(d), 2), "without_liabilities": round(no_liab[d] + extra(d), 2)} for d, v in by_day.items()]
 
 
 def daily_totals(db, today: date, days: int = 31) -> list[dict]:

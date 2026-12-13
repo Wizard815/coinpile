@@ -37,10 +37,10 @@ def firefly() -> FakeFirefly:
     ff.acct("1", 1, "Huntington - Everyday Checking ••4821", balance="2145.85")
     ff.acct("1", 2, "Huntington - Bills Checking ••7730", balance="812.40")
     ff.acct("1", 3, "Axos - High Yield Savings ••0099", role="savingAsset", balance="8374.63")
-    ff.acct("1", 4, "Capital One - Quicksilver ••0182", role="ccAsset", balance="-952.80")
+    ff.acct("1", 4, "Capital One - Quicksilver ••0182", role="ccAsset", balance="-952.80", credit_card_type="monthlyFull", monthly_payment_date=(TODAY + timedelta(days=4)).isoformat())
     ff.acct("1", 6, "Fidelity - 401k ••5555", balance="48250.00")
     ff.acct("1", 7, "Vanguard - Brokerage ••3141", balance="12780.40")
-    ff.acct("1", 5, "Ally - Car loan", type="liabilities", role=None, balance="-11250", debt_amount="-11250", liability_type="loan")
+    ff.acct("1", 5, "Ally - Car loan", type="liabilities", role=None, balance="-11250", debt_amount="-11250", liability_type="loan", interest="6.9", interest_period="yearly")
     jid = [100]
 
     def t(kind, amount, desc, src, dst, day, cat=None):

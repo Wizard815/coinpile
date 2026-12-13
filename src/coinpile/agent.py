@@ -339,7 +339,8 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
                 "next_days": {k: o["upcoming"][k] for k in ("days", "total", "count", "others_total", "by_category")}, "alerts": o["alerts"]}
 
     def t_accounts(a):
-        return [{k: r[k] for k in ("id", "institution", "name", "kind", "balance", "min_balance", "source")} for r in store.all("SELECT * FROM accounts ORDER BY kind, name")]
+        return [{k: r[k] for k in ("id", "institution", "name", "kind", "subtype", "balance", "min_balance", "source")} | ({"apr": r["ff_apr"]} if r.get("ff_apr") is not None else {})
+                | ({"payment_due": ledger.next_due(r["ff_due_date"], today()).isoformat()} if r.get("ff_due_date") else {}) for r in store.all("SELECT * FROM accounts ORDER BY kind, name")]
 
     def t_search(a):
         r = ledger.query_transactions(store, a.get("q"), a.get("account_id"), a.get("category"), a.get("min_amount"), a.get("max_amount"), a.get("start"), a.get("end"),
@@ -439,6 +440,18 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
 
     # ---- money calculators (exact, no guessing)
     def t_payoff(a):
+        src = None
+        if a.get("account_id"):                       # a liability in Firefly III already knows its balance and interest rate
+            acct = store.one("SELECT * FROM accounts WHERE id=?", (str(a["account_id"]),))
+            if not acct:
+                return {"error": "no such account; list_accounts gives the ids"}
+            a = dict(a)
+            if a.get("balance") is None:
+                a["balance"] = acct["balance"]
+            if a.get("apr") is None and acct.get("ff_apr") is not None:
+                a["apr"], src = acct["ff_apr"], f"APR {acct['ff_apr']}% from Firefly III" + (f" (its rate is per {'day' if acct['ff_interest_period'] == 'daily' else 'month'}, shown here per year)" if acct.get("ff_interest_period") in ("daily", "monthly") else "")
+        if a.get("balance") is None or a.get("apr") is None or a.get("payment") is None:
+            return {"error": "need balance, apr and payment (or an account_id whose Firefly III liability has an interest rate)"}
         bal, apr, pay = float(a["balance"]), float(a["apr"]), float(a["payment"])
         extra = float(a.get("extra_payment") or 0)
 
@@ -459,7 +472,7 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
             return {"error": f"a payment of {pay:,.2f} does not cover the monthly interest ({bal * apr / 1200:,.2f}); the balance never goes down"}
         if base == "long":
             return {"error": f"a payment of {pay:,.2f} barely covers the monthly interest ({bal * apr / 1200:,.2f}): it is not paid off within 100 years"}
-        out = {"months": base[0], "total_interest": base[1], "payoff_date": (today() + timedelta(days=round(base[0] * 30.4375))).isoformat()}
+        out = {"months": base[0], "total_interest": base[1], "payoff_date": (today() + timedelta(days=round(base[0] * 30.4375))).isoformat()} | ({"source": src} if src else {})
         if extra > 0:
             faster = run(pay + extra)
             out["with_extra"] = {"months": faster[0], "total_interest": faster[1], "months_sooner": base[0] - faster[0], "interest_saved": round(base[1] - faster[1], 2)}
@@ -762,7 +775,7 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
 
     return [
         ("get_overview", "Net worth, balances by type, monthly subscription cost, the bills due in the next N days, and active alerts.", S({"days": {**INT, "description": "window for upcoming bills, default 30"}}), t_overview),
-        ("list_accounts", "Every account with id, institution, type (cash/credit/investment/loan), balance and minimum-balance alert threshold.", S({}), t_accounts),
+        ("list_accounts", "Every account with id, institution, type (cash/credit/investment/liability; subtype loan/debt/mortgage), balance and minimum-balance alert threshold.", S({}), t_accounts),
         ("search_transactions", "Search and total transactions (description, payee and notes; or by Firefly III tag or budget). Amounts are signed: negative = money out. Totals cover ALL matches even when the list is shorter.",
          S({"q": {**STR, "description": "words in the description"}, "account_id": STR, "category": {**STR, "description": "one or more category names, comma separated"}, "min_amount": {**NUM, "description": "magnitude, >= 0"}, "max_amount": NUM,
             "start": DATE, "end": DATE, "direction": {"type": "string", "enum": ["in", "out"]}, "limit": INT, "tag": {**STR, "description": "a Firefly III tag, e.g. tax-deductible"}, "budget": {**STR, "description": "a Firefly III budget name"}, "sort": {"type": "string", "enum": ["date_desc", "date_asc", "amount_desc", "amount_asc"]}}), t_search),
@@ -796,8 +809,9 @@ def build_tools(ctx, chat_id: int | None = None, peer_data: bool = False, seen_u
         ("list_notes", "Titles of planner notes.", S({}), t_notes),
         ("read_note", "Read one planner note by id.", S({"id": INT}, ["id"]), t_read_note),
         ("propose_subscription", "Suggest tracking a repeating payment. It only creates a proposal the user must approve.", S({"name": STR, "amount": NUM, "every": INT, "unit": {"type": "string", "enum": list(recur.UNITS)}, "account_id": STR, "reason": STR}, ["name", "amount", "every", "unit"]), t_propose),
-        ("loan_payoff", "Exact payoff of a debt (card, loan): months, total interest and payoff date for a balance, APR % and monthly payment; with extra_payment also how much sooner and how much interest is saved.",
-         S({"balance": NUM, "apr": NUM, "payment": NUM, "extra_payment": NUM}, ["balance", "apr", "payment"]), t_payoff),
+        ("loan_payoff", "Exact payoff of a debt (card, liability): months, total interest and payoff date for a balance, APR % and monthly payment; with extra_payment also how much sooner and how much interest is saved. "
+         "Give account_id for a Firefly III liability and its balance and interest rate are read from there.",
+         S({"account_id": STR, "balance": NUM, "apr": NUM, "payment": NUM, "extra_payment": NUM}, ["payment"]), t_payoff),
         ("savings_plan", "How to reach an amount: give target and have, plus by_date to get the monthly amount needed, or monthly to get the date it is reached. apy % optional (interest counted monthly).",
          S({"target": NUM, "have": NUM, "by_date": DATE, "monthly": NUM, "apy": NUM}, ["target"]), t_savings_plan),
         ("cashflow", "Money in vs money out for each of the last N months (default 6) from Firefly III transactions, transfers excluded, with the savings rate and the average.", S({"months": INT}), t_cashflow),

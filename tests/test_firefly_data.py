@@ -1,6 +1,8 @@
 """Correctness on real-world Firefly III data: several currencies, splits, transfers to cards and loans, missing fields and the subscription catcher."""
 
 
+from datetime import date, timedelta
+
 from coinpile import firefly, ledger
 from coinpile.db import DB
 from tests.fake_firefly import FakeFirefly, add_history
@@ -302,23 +304,23 @@ def test_a_loan_paid_past_zero_and_a_closed_account_as_firefly_iii_6_7_9_shows_t
     ff.acct("1", 9, "Car loan (old asset)", balance="-23211.33", active=False)            # the account the connector switched off when the loan moved
     db = read(ff)
     acc = {a["name"]: a for a in db.all("SELECT * FROM accounts")}
-    assert (acc["Car loan"]["kind"], acc["Car loan"]["balance"]) == ("loan", 16250.0)
-    assert (acc["Line of credit"]["kind"], acc["Line of credit"]["balance"]) == ("loan", -3543.0)        # overpaid: not 3,543 more owed
+    assert (acc["Car loan"]["kind"], acc["Car loan"]["balance"]) == ("liability", 16250.0)
+    assert (acc["Line of credit"]["kind"], acc["Line of credit"]["balance"]) == ("liability", -3543.0)        # overpaid: not 3,543 more owed
     old = acc["Car loan (old asset) (closed)"]
     assert old["ff_closed"] == 1 and old["in_net_worth"] == 0
     titles = [a["title"] for a in ledger.alerts(db, TODAY)]
     assert not any("old asset" in t or "Car loan" in t for t in titles)                 # a switched-off account raises no "overdrawn"
 
 
-def test_net_worth_can_also_be_shown_without_loans(tmp_path):
+def test_net_worth_can_also_be_shown_without_liabilities(tmp_path):
     ff = card_world()                        # checking 2000, a card owing 300, a car loan owing 9000
     c = signed_in(app(tmp_path, ff))
     ov = c.get("/api/overview").json()
-    assert ov["net_worth"] == 2000 - 300 - 9000 and ov["net_worth_without_loans"] == 1700 and ov["net_worth_two"] is False
-    assert c.put("/api/settings", json={"nw_without_loans": "on"}).json()["nw_without_loans"] == "on"
+    assert ov["net_worth"] == 2000 - 300 - 9000 and ov["net_worth_without_liabilities"] == 1700 and ov["net_worth_two"] is False
+    assert c.put("/api/settings", json={"nw_without_liabilities": "on"}).json()["nw_without_liabilities"] == "on"
     assert c.get("/api/overview").json()["net_worth_two"] is True
     hist = c.get("/api/history").json()
-    assert hist and hist[-1]["net_worth"] == -7300 and hist[-1]["without_loans"] == 1700
+    assert hist and hist[-1]["net_worth"] == -7300 and hist[-1]["without_liabilities"] == 1700
 
 
 def test_budgets_are_suggested_from_the_typical_month_of_real_spending():
@@ -355,3 +357,105 @@ def test_the_investments_chart_groups_by_day_week_or_month(tmp_path):
     assert investments.history(db, ["a", "b"], "week", 10) == [{"date": "2026-10-26", "value": 100}, {"date": "2026-11-02", "value": 170}]
     assert investments.history(db, ["a", "b"], "month", 12) == [{"date": "2026-10", "value": 100}, {"date": "2026-11", "value": 170}]
     assert investments.history(db, ["a", "b"], "day", 2) == day[-2:]
+
+
+# ---------------------------------------------------------------- liabilities, as Firefly III names them
+def test_a_mortgage_is_a_liability_named_by_its_firefly_type_and_an_old_loan_row_is_moved_over(tmp_path):
+    ff = card_world()
+    ff.acct("1", 8, "House", type="liabilities", role=None, balance="-200000", debt_amount="200000", liability_type="mortgage", liability_direction="debit")
+    c = signed_in(app(tmp_path, ff))
+    acc = {a["name"]: a for a in c.get("/api/accounts").json()}
+    assert (acc["House"]["kind"], acc["House"]["subtype"], acc["House"]["balance"]) == ("liability", "mortgage", 200000.0)
+    ov = c.get("/api/overview").json()
+    assert ov["by_kind"]["liability"] == 209000 and ov["net_worth"] == 2000 - 300 - 209000 and ov["net_worth_without_liabilities"] == 1700
+    # a database from before the rename: "loan" rows and the old setting name are moved over when it opens
+    db = DB(str(tmp_path / "old.db"))
+    with db.tx() as x:
+        x.execute("INSERT INTO accounts(id,source,name,kind,balance) VALUES('own-1','manual','Old car','loan',5000)")
+        x.execute("INSERT INTO settings(key,value) VALUES('nw_without_loans','on')")
+    db.conn.close()
+    db = DB(str(tmp_path / "old.db"))
+    assert dict(db.one("SELECT kind, subtype FROM accounts WHERE id='own-1'")) == {"kind": "liability", "subtype": "loan"}
+    assert db.one("SELECT value FROM settings WHERE key='nw_without_liabilities'")["value"] == "on"
+
+
+def test_adding_a_liability_by_hand_takes_firefly_iiis_types_and_still_reads_loan(tmp_path):
+    c = signed_in(app(tmp_path, card_world()))
+    m = c.post("/api/accounts", json={"name": "House", "kind": "liability", "liability_type": "mortgage", "balance": 150000, "coinpile_only": True}).json()
+    assert (m["kind"], m["subtype"]) == ("liability", "mortgage")
+    old = c.post("/api/accounts", json={"name": "Truck", "kind": "loan", "balance": 8000, "coinpile_only": True}).json()
+    assert (old["kind"], old["subtype"]) == ("liability", "loan")                          # the old name still works
+    assert c.post("/api/accounts", json={"name": "X", "kind": "liability", "liability_type": "lease"}).status_code == 422
+    assert c.get("/api/overview").json()["net_worth"] == 2000 - 300 - 9000 - 150000 - 8000
+
+
+def test_a_liability_sent_to_firefly_iii_keeps_its_type(tmp_path):
+    ff = card_world()
+    c = signed_in(app(tmp_path, ff))
+    c.put("/api/settings", json={"ff_send_accounts": "on"})
+    assert c.post("/api/accounts", json={"name": "House", "kind": "liability", "liability_type": "mortgage", "balance": 1000}).status_code == 200
+    body = next(b for m, p, b in ff.writes if m == "POST" and p == "/accounts")
+    assert (body["type"], body["liability_type"], body["liability_direction"]) == ("liabilities", "mortgage", "debit")
+
+
+# ---------------------------------------------------------------- more taken from Firefly III: rates, payment days, account types, budgets, rules
+def test_firefly_iiis_interest_rate_payment_day_and_account_types_are_read(tmp_path):
+    ff = card_world()
+    ff.data["1"]["accounts"] = [a for a in ff.data["1"]["accounts"] if a["id"] not in ("5", "7")]
+    ff.acct("1", 5, "Visa", role="ccAsset", balance="-300", credit_card_type="monthlyFull", monthly_payment_date=(TODAY + timedelta(days=2)).isoformat())
+    ff.acct("1", 7, "Car loan", type="liabilities", role=None, balance="0", debt_amount="9000", liability_type="loan", interest="0.5", interest_period="monthly")
+    ff.acct("1", 9, "Joint checking", role="sharedAsset", balance="100")
+    c = signed_in(app(tmp_path, ff))
+    acc = {a["name"]: a for a in c.get("/api/accounts").json()}
+    assert acc["Car loan"]["ff_apr"] == 6.0 and acc["Car loan"]["ff_interest_period"] == "monthly"          # 0.5% a month is 6% a year
+    assert acc["Visa"]["ff_due_date"] == (TODAY + timedelta(days=2)).isoformat() and acc["Joint checking"]["subtype"] == "shared"
+    due = [a for a in c.get("/api/alerts").json() if a["kind"] == "card_due"]
+    assert len(due) == 1 and due[0]["severity"] == "warning" and "300.00 owed" in due[0]["detail"]
+    from coinpile import ledger
+    assert ledger.next_due("2026-01-31", date(2026, 4, 5)).isoformat() == "2026-04-30" and ledger.next_due("2026-01-03", date(2026, 12, 5)).isoformat() == "2027-01-03"
+
+
+def test_the_payoff_planner_takes_the_rate_and_balance_from_firefly_iii(tmp_path):
+    ff = card_world()
+    ff.data["1"]["accounts"] = [a for a in ff.data["1"]["accounts"] if a["id"] != "7"]
+    ff.acct("1", 7, "Car loan", type="liabilities", role=None, balance="0", debt_amount="9000", liability_type="loan", interest="6", interest_period="yearly")
+    import json
+    from devtools.fake_llm import openai_server
+    script, log = [[("loan_payoff", {"account_id": "ff:7", "payment": 300}), ("loan_payoff", {"account_id": "ff:1", "payment": 300})]], []
+    a = __import__("coinpile.web", fromlist=["x"]).create_app(firefly_url="https://firefly.example.com", data_dir=str(tmp_path), firefly_transport=ff.transport(), llm_transport=openai_server(script, log), today=lambda: TODAY)
+    c = signed_in(a)
+    c.post("/api/agent/providers", json={"name": "Local", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3", "tools": True})
+    c.post("/api/agent/chat", json={"messages": [{"role": "user", "content": "pay off the car"}]})
+    got = [json.loads(m["content"]) for m in log[1]["body"]["messages"] if m["role"] == "tool"]
+    assert got[0]["months"] == 33 and "from Firefly III" in got[0]["source"]
+    assert "error" in got[1]                                                              # checking has no rate
+
+
+def test_budget_limits_and_account_terms_are_written_back_to_firefly_iii_only_when_switched_on(tmp_path):
+    ff = card_world()
+    ff.data["1"]["budgets"] = [{"type": "budgets", "id": "1", "attributes": {"name": "Groceries", "active": True, "spent": [{"sum": "-82.40"}]}}]
+    c = signed_in(app(tmp_path, ff))
+    m = TODAY.isoformat()[:7]
+    assert c.put("/api/firefly/budgets", json={"name": "Groceries", "amount": 450, "month": m}).status_code == 409       # read only until switched on
+    assert c.put("/api/accounts/ff:7", json={"apr": 5.5}).status_code == 409
+    c.put("/api/settings", json={"ff_send_budgets": "on", "ff_send_accounts": "on"})
+    assert c.put("/api/firefly/budgets", json={"name": "Groceries", "amount": 450, "month": m}).json()["budget_id"] == "1"
+    assert c.get(f"/api/firefly/budgets?month={m}").json()["items"][0]["limit"] == 450
+    assert c.put("/api/firefly/budgets", json={"name": "Gas\nx", "amount": 1}).status_code == 422
+    assert c.put("/api/accounts/ff:7", json={"apr": 5.5}).status_code == 200
+    assert c.put("/api/accounts/ff:5", json={"due_day": 31}).status_code == 200
+    acc = {a["id"]: a for a in c.get("/api/accounts").json()}
+    assert acc["ff:7"]["ff_apr"] == 5.5 and int(acc["ff:5"]["ff_due_date"][8:]) >= 28               # read back from Firefly III, which stays the source
+    body = next(b for mt, p, b in reversed(ff.writes) if mt == "PUT" and p == "/accounts/7")
+    assert (body["interest"], body["interest_period"]) == ("5.5000", "yearly")
+    assert c.put("/api/accounts/ff:1", json={"apr": 3}).status_code == 422                            # only a liability has a rate
+
+
+def test_firefly_iiis_rules_are_listed_next_to_coinpiles(tmp_path):
+    ff = card_world()
+    ff.data["1"]["rule_groups"] = [{"type": "rule_groups", "id": "3", "attributes": {"title": "Coinpile"}}]
+    ff.data["1"]["rules"] = [{"title": "Kroger is Groceries", "rule_group_id": "3", "trigger": "store-journal", "active": True, "strict": True,
+                             "triggers": [{"type": "description_contains", "value": "KROGER"}], "actions": [{"type": "set_category", "value": "Groceries"}]}]
+    r = signed_in(app(tmp_path, ff)).get("/api/firefly/rules").json()
+    assert r == [{"id": "1", "group": "Coinpile", "title": "Kroger is Groceries", "active": True, "when": "store-journal", "all": True,
+                  "triggers": ["description_contains KROGER"], "actions": ["set_category Groceries"], "coinpile": True}]
