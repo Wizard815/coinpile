@@ -1786,9 +1786,28 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
     def health():
         return {"ok": True, "firefly_configured": bool(ff_url)}
 
+    gate_secret = os.environ.get("COINPILE_AUTHENTIK_GATE_SECRET", "")
+
+    def authentik_user(request: Request) -> str | None:
+        """Behind the reverse proxy's Authentik gate: the Coinpile person the proxy vouches for, or None.
+        The proxy sends X-authentik-* headers and a shared secret (X-Authentik-Gate); without the right secret the
+        headers mean nothing. Only someone who already linked Firefly III here is matched (by their email), and
+        never a kid. Nobody is created this way."""
+        got = request.headers.get("x-authentik-gate", "")
+        if not gate_secret or not got or not hmac.compare_digest(got.encode(), gate_secret.encode()):
+            return None
+        groups = [g.strip() for g in request.headers.get("x-authentik-groups", "").split("|")]
+        if not ({"admin", "parent"} & set(groups)):
+            return None
+        u = users.by_email(request.headers.get("x-authentik-email", ""))
+        return u["id"] if u else None
+
     @front.get("/auth/me")
-    def me(request: Request):
+    def me(request: Request, response: Response):
         uid = users.session_user(request.cookies.get(COOKIE))
+        if not uid and (via := authentik_user(request)):
+            signed_in(response, request, via)                 # a normal session, as a token sign-in would make
+            uid = via
         u = users.get(uid) if uid else None
         return {"signed_in": bool(u), "email": (u or {}).get("email"), "oauth": bool(client_id and ff_url), "firefly": ff_public, "problem": (u or {}).get("problem"),
                 "configured": bool(ff_url), "has_password": bool((u or {}).get("pw_hash"))}

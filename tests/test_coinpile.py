@@ -768,3 +768,21 @@ def test_audit2_regressions(tmp_path):
     tok = c.post("/api/tokens", json={"name": "HA", "scopes": ["summary"]}).json()["token"]
     assert TestClient(a).post("/auth/password/reset", json={"token": ALICE, "new": "a fresh long phrase"}).status_code == 200
     assert TestClient(a).get("/api/v1/me/summary", headers={"Authorization": "Bearer " + tok}).status_code == 401
+
+
+def test_authentik_sign_in_through_the_gated_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("COINPILE_AUTHENTIK_GATE_SECRET", "gate-secret-0123456789abcdef")
+    ff = world()
+    a = app(tmp_path, ff)
+    signed_in(a, ALICE)                                            # Alice linked Firefly III once, with a token
+    gate = {"x-authentik-gate": "gate-secret-0123456789abcdef", "x-authentik-email": "alice@example.com", "x-authentik-username": "alice"}
+    c = TestClient(a)
+    assert c.get("/auth/me", headers={**gate, "x-authentik-gate": "wrong", "x-authentik-groups": "parent"}).json()["signed_in"] is False
+    assert c.get("/auth/me", headers={**gate, "x-authentik-groups": "kid-pro"}).json()["signed_in"] is False      # never a kid
+    assert c.get("/auth/me", headers={**gate, "x-authentik-groups": "parent", "x-authentik-email": "nobody@example.com"}).json()["signed_in"] is False
+    r = c.get("/auth/me", headers={**gate, "x-authentik-groups": "parent"})
+    assert r.json()["signed_in"] is True and r.json()["email"] == "alice@example.com"
+    assert {x["id"] for x in c.get("/api/accounts").json()} == {"ff:1", "ff:3", "ff:5", "ff:7"}                 # the cookie now opens her own data
+    monkeypatch.setenv("COINPILE_AUTHENTIK_GATE_SECRET", "")
+    off = TestClient(app(tmp_path / "off", ff))
+    assert off.get("/auth/me", headers={**gate, "x-authentik-gate": "", "x-authentik-groups": "admin"}).json()["signed_in"] is False

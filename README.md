@@ -252,6 +252,18 @@ Coinpile renews this sign-in by itself.
 
 Tokens are stored encrypted with a key kept in `/data/.field_key` (or `FIELD_KEY` if you set one). Back up `/data` as a whole; without that key the stored tokens cannot be read (you would just sign in again).
 
+### Sign in with Authentik
+
+Behind the reverse proxy's Authentik gate, someone signed in to Authentik opens
+Coinpile with no second sign-in. The proxy sends `X-authentik-*` headers and a
+shared secret, `X-Authentik-Gate`; Coinpile ignores the headers unless the secret
+matches (`COINPILE_AUTHENTIK_GATE_SECRET`, unset = off).
+
+- It matches a person who already linked Firefly III here, by their Authentik
+  email. Nobody is created; the first time, sign in with Firefly III as before.
+- Only the `admin` and `parent` groups. Never kids.
+- It starts a normal session, as a token sign-in would.
+
 ## Banks (Plaid connector)
 
 Settings, Banks: enter the connector's address, your name there and your connector password (or the login token the connector printed for you). From then on you can see your banks, link a new one in Plaid's window, fix a bank sign-in (relink) and pull your banks now (**Pull from banks now** on Overview and Accounts: the connector asks every bank for the latest, sends it to Firefly III, then Coinpile reads Firefly III). A newly linked bank's accounts wait for the connector admin's approval before they are sent to Firefly III.
