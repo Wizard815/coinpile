@@ -1797,7 +1797,7 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
         if not gate_secret or not got or not hmac.compare_digest(got.encode(), gate_secret.encode()):
             return None
         groups = [g.strip() for g in request.headers.get("x-authentik-groups", "").split("|")]
-        if not ({"admin", "parent"} & set(groups)):
+        if not ({"admin", "household", "parent"} & {g.lower() for g in groups}):
             return None
         u = users.by_email(request.headers.get("x-authentik-email", ""))
         return u["id"] if u else None
