@@ -1304,7 +1304,7 @@ async function tabBanks(root, rerender) {
       h("div", { class: "small muted" }, it.accounts.map((a) => a.name + (a.mask ? " ••" + a.mask : "")).join(", ")),
       h("div", { class: "chips", style: "margin-top:6px" },
         h("select", { "aria-label": "How often", onchange: async (e) => { try { await api("/api/banks/" + encodeURIComponent(it.item_id), send("PUT", { schedule: e.target.value })); toast("Saved"); } catch (err) { fail(err); } } },
-          [["auto", "Automatic" + (it.schedule_effective ? ` (${it.schedule_effective})` : "")], ["15m", "Every 15 minutes"], ["3h", "Every 3 hours"], ["daily", "Daily"], ["weekly", "Weekly"], ["biweekly", "Every 2 weeks"], ["monthly", "Monthly"], ["manual", "Only when pulled"]]
+          [["auto", "Automatic" + (it.schedule_effective ? ` (${it.schedule_effective})` : "")], ["15m", "Every 15 minutes"], ["3h", "Every 3 hours"], ["12h", "Every 12 hours"], ["daily", "Daily"], ["weekly", "Weekly"], ["biweekly", "Every 2 weeks"], ["monthly", "Monthly"], ["manual", "Only when pulled"]]
             .map(([v, t]) => h("option", { value: v, selected: (it.schedule || "auto") === v }, t))),
         h("select", { "aria-label": "Plaid recurring detection", title: "Plaid's recurring-payment detection costs extra per bank per month", onchange: async (e) => { try { await api("/api/banks/" + encodeURIComponent(it.item_id), send("PUT", { recurring: e.target.value })); toast("Saved"); } catch (err) { fail(err); } } },
           [["auto", "Recurring: automatic"], ["on", "Recurring: on"], ["off", "Recurring: off"]].map(([v, t]) => h("option", { value: v, selected: (it.recurring || "auto") === v }, t))),
