@@ -162,6 +162,9 @@ def fake_connector():
             return httpx.Response(200, json={"configured": True, "sent": 10, "waiting": 0, "failed": 0, "awaiting_approval": 1, "token_set": True})
         if p == "sync":
             return httpx.Response(200, json={"firefly": {"created": 2}})
+        if p == "api/plaid/items/i1/pull":
+            assert "full" not in str(req.url)                                       # Coinpile only ever asks for a quick pull of one bank
+            return httpx.Response(200, json={"ok": True, "added": 3, "modified": 1, "removed": 0, "firefly": {"ok": True, "sent": 3}})
         if p == "plaid/link-token":
             return httpx.Response(200, json={"link_token": "link-production-abc"})
         if p == "plaid/exchange":
@@ -181,6 +184,8 @@ def test_the_plaid_connector_can_be_driven_from_coinpile(tmp_path):
     assert c.post("/api/banks/link-token", json={}).json()["link_token"] == "link-production-abc"
     assert c.post("/api/banks/exchange", json={"public_token": "public-x", "institution": "PayPal"}).json()["institution"] == "PayPal"
     assert c.post("/api/banks/pull").json()["pulled"] is True
+    one = c.post("/api/banks/i1/pull").json()
+    assert one["ok"] and one["added"] == 3 and any(m == "POST" and p.endswith("/api/plaid/items/i1/pull") for m, p in log)
     assert log.count(("POST", "/login")) == 1                                                                           # one sign-in, then the session is reused
     c.put("/api/settings", json={"connector_token": "wrong password here"})
     assert "refused" in c.get("/api/banks").json()["detail"]

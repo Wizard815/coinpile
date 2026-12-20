@@ -1547,6 +1547,17 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
                 return {"pulled": True, "firefly": (r or {}).get("firefly"), "read_error": str(e)}
             return {"pulled": True, "firefly": (r or {}).get("firefly"), "accounts": read.get("accounts"), "transactions": read.get("transactions")}
 
+        @app.post("/api/banks/{item_id}/pull")
+        async def bank_pull_one(item_id: str):
+            """Pull just this one bank: what is new since its last pull (a quick update; never a full one, which makes Plaid log in to the
+            bank and is billed per call). Then read Firefly III back, as "Pull my banks now" does."""
+            r = await run_in_threadpool(conn_call, lambda: connector().pull_bank(item_id, False))
+            try:
+                read = await run_in_threadpool(refresh, uid, True)
+            except (firefly.TokenRefused, firefly.FireflyError) as e:
+                return {**(r or {}), "read_error": str(e)}
+            return {**(r or {}), "accounts": read.get("accounts"), "transactions": read.get("transactions")}
+
         class LinkIn(BaseModel):
             item_id: str | None = None
 
