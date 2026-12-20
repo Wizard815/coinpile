@@ -780,6 +780,9 @@ def test_authentik_sign_in_through_the_gated_proxy(tmp_path, monkeypatch):
     assert c.get("/auth/me", headers={**gate, "x-authentik-gate": "wrong", "x-authentik-groups": "parent"}).json()["signed_in"] is False
     assert c.get("/auth/me", headers={**gate, "x-authentik-groups": "kid-pro"}).json()["signed_in"] is False      # never a kid
     assert c.get("/auth/me", headers={**gate, "x-authentik-groups": "parent", "x-authentik-email": "nobody@example.com"}).json()["signed_in"] is False
+    for tier in ("family", "friends|guests"):                                                                     # money stays with the household
+        assert TestClient(a).get("/auth/me", headers={**gate, "x-authentik-groups": tier}).json()["signed_in"] is False
+    assert TestClient(a).get("/auth/me", headers={**gate, "x-authentik-groups": "household"}).json()["signed_in"] is True
     r = c.get("/auth/me", headers={**gate, "x-authentik-groups": "parent"})
     assert r.json()["signed_in"] is True and r.json()["email"] == "alice@example.com"
     assert {x["id"] for x in c.get("/api/accounts").json()} == {"ff:1", "ff:3", "ff:5", "ff:7"}                 # the cookie now opens her own data

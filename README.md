@@ -261,7 +261,8 @@ matches (`COINPILE_AUTHENTIK_GATE_SECRET`, unset = off).
 
 - It matches a person who already linked Firefly III here, by their Authentik
   email. Nobody is created; the first time, sign in with Firefly III as before.
-- Only the `admin` and `parent` groups. Never kids.
+- Only the `admin`, `household` and `parent` groups. Never kids, and never the
+  wider `family`, `friends` or `guests` tiers.
 - It starts a normal session, as a token sign-in would.
 
 ## Banks (Plaid connector)
