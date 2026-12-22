@@ -11,6 +11,8 @@ services:
       # FIREFLY_CLIENT_ID: ...                          # an OAuth client made in Firefly III (Options, Profile, OAuth, Create New Client, NOT confidential)
       # COINPILE_PUBLIC_URL: https://coins.example.com  # the address you open Coinpile at (the OAuth client's redirect is this + /auth/callback)
       # CONNECTOR_URL: http://192.168.1.50:6421         # the Plaid connector, as a default for everyone's Banks settings
+      # COINPILE_SCREEN_KEY: ...                         # FAITH's wall tablet view (README, "A look-only view on a wall tablet"); 24+ characters, the same in FAITH
+      # COINPILE_SCREEN_PEOPLE: "wizard=alex"           # who it may show: FAITH person = Coinpile handle, /account,account for a kid's card
       TZ: America/New_York
       # TRADER_URL: http://trader:8100                 # the Trading tab (see below); also set RH_OWNER and CONNECTOR_SECRET
     volumes:
