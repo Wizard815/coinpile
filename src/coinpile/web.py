@@ -24,10 +24,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from coinpile.strict import BaseModel
 
-from coinpile import aicat, agent, categorize, api_links, api_money, ffwrite, importers, investments, mcp, netguard, robinhood, webhooks, api_plan, connector as conn, links, external, feed, firefly, ledger, notify, plan, settings as cfg, sync, trading
+from coinpile import aicat, agent, categorize, api_links, api_money, ffwrite, importers, investments, mcp, netguard, robinhood, webhooks, api_plan, connector as conn, links, external, feed, firefly, ledger, notify, plan, screens, settings as cfg, sync, trading
 from coinpile.db import DB, Closed
 from coinpile.oplog import log
-from coinpile.security import Throttle, check_password_strength, hash_password, verify_password
+from coinpile.security import Throttle, bearer, check_password_strength, check_token, hash_password, verify_password
 
 SESSION_DAYS = 30
 COOKIE = "coinpile"
@@ -293,7 +293,7 @@ def same_origin(scope, public_url: str = "") -> bool:
 
 def create_app(firefly_url: str | None = None, data_dir: str | None = None, firefly_transport=None, connector_transport=None, llm_transport=None,
                caldav_transport=None, notify_transport=None, today=None, background: bool = False, client_id: str | None = None,
-               public_firefly_url: str | None = None, public_url: str | None = None, robinhood_transport=None, webhook_transport=None, mcp_transport=None, search_transport=None, trader_transport=None, trading_clock=None):
+               public_firefly_url: str | None = None, public_url: str | None = None, robinhood_transport=None, webhook_transport=None, mcp_transport=None, search_transport=None, trader_transport=None, trading_clock=None, screen_clock=None):
     ff_url = (firefly_url or os.environ.get("FIREFLY_URL", "")).rstrip("/")
     ff_public = (public_firefly_url or os.environ.get("FIREFLY_PUBLIC_URL", "") or ff_url).rstrip("/")
     client_id = client_id or os.environ.get("FIREFLY_CLIENT_ID", "")
@@ -1798,12 +1798,15 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
         return {"ok": True, "firefly_configured": bool(ff_url)}
 
     gate_secret = os.environ.get("COINPILE_AUTHENTIK_GATE_SECRET", "")
+    walls = screens.Screens(os.environ.get("COINPILE_SCREEN_KEY", ""), os.environ.get("COINPILE_SCREEN_PEOPLE", ""), screen_clock or time.monotonic)
 
     def authentik_user(request: Request) -> str | None:
         """Behind the reverse proxy's Authentik gate: the Coinpile person the proxy vouches for, or None.
         The proxy sends X-authentik-* headers and a shared secret (X-Authentik-Gate); without the right secret the
         headers mean nothing. Only someone who already linked Firefly III here is matched (by their email), and
         never a kid. Nobody is created this way."""
+        if request.cookies.get(screens.WALL_COOKIE):
+            return None                                       # a wall tablet: money opens there only through FAITH's check (screens.py)
         got = request.headers.get("x-authentik-gate", "")
         if not gate_secret or not got or not hmac.compare_digest(got.encode(), gate_secret.encode()):
             return None
@@ -2049,6 +2052,118 @@ def create_app(firefly_url: str | None = None, data_dir: str | None = None, fire
                 pass
         response.delete_cookie(COOKIE, path="/")
         return {"signed_out": True, "sessions_ended": ended, "api_tokens_revoked": revoked}
+
+    # ---------------- the look-only view on a wall tablet, opened by FAITH after a face check (screens.py)
+    def screen_key(request: Request) -> None:
+        if not walls.on:
+            raise HTTPException(404, "the wall tablet view is off (COINPILE_SCREEN_KEY and COINPILE_SCREEN_PEOPLE)")
+        ip = client_ip(request)
+        ip_throttle.check(ip)
+        if not check_token(bearer(request), walls.key_hash):
+            ip_throttle.fail(ip)
+            raise HTTPException(401, "wrong screen key")
+
+    def screen_owner(shown: screens.Shown) -> str:
+        uid = users.by_handle(shown.handle)
+        if not uid or users.stale(uid):
+            raise HTTPException(409, "that person has to sign in to Coinpile again on their own device first")
+        return uid
+
+    def screen_page(request: Request) -> None:
+        """The tablet's own page is the only thing that may ask."""
+        if not same_origin(request.scope, my_url):
+            raise HTTPException(403, "that request did not come from this site")
+
+    class ScreenTicketIn(BaseModel):
+        person: str
+        limited: bool = False                                  # FAITH says this is a kid: never the whole of someone's money
+
+    class ScreenViewIn(BaseModel):
+        view: str
+
+    class ScreenOpenIn(BaseModel):
+        ticket: str
+
+    @front.post("/screen/api/ticket")
+    def screen_ticket(b: ScreenTicketIn, request: Request):
+        screen_key(request)
+        shown = walls.people.get(b.person)
+        if not shown:
+            raise HTTPException(404, "Coinpile shows no money for that person on a wall tablet (COINPILE_SCREEN_PEOPLE)")
+        if b.limited and not shown.accounts:
+            raise HTTPException(403, "a kid needs their own accounts listed in COINPILE_SCREEN_PEOPLE (person=handle/account)")
+        screen_owner(shown)
+        ticket, view = walls.ticket(b.person, shown)
+        return {"ticket": ticket, "view": view, "expires_in": screens.TICKET_SECONDS}
+
+    @front.post("/screen/api/status")
+    def screen_status(b: ScreenViewIn, request: Request):
+        screen_key(request)
+        return walls.status(b.view)
+
+    @front.post("/screen/api/end")
+    def screen_end(b: ScreenViewIn, request: Request):
+        screen_key(request)
+        walls.end(b.view)
+        return {"ended": True}
+
+    @front.get("/screen")
+    def screen_index():
+        if not walls.on:
+            raise HTTPException(404, "not found")
+        return FileResponse(ui / "screen.html", headers={"Cache-Control": "no-store"})
+
+    @front.post("/screen/open")
+    def screen_open(b: ScreenOpenIn, request: Request, response: Response):
+        screen_page(request)
+        ip = client_ip(request)
+        ip_throttle.check(ip)
+        got = walls.redeem(b.ticket)
+        if not got:
+            ip_throttle.fail(ip)
+            raise HTTPException(401, "this link was already used or is too old")
+        users.end_session(request.cookies.get(COOKIE))         # a wall tablet never keeps a full sign-in
+        response.delete_cookie(COOKIE, path="/")
+        secure = is_secure(request)
+        response.set_cookie(screens.COOKIE, got[0], httponly=True, samesite="strict", secure=secure, path="/screen")
+        response.set_cookie(screens.WALL_COOKIE, "1", max_age=365 * 86400, httponly=True, samesite="lax", secure=secure, path="/")
+        return {"open": True}
+
+    @front.get("/screen/data")
+    def screen_data(request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        v = walls.view(request.cookies.get(screens.COOKIE))
+        if not v:
+            raise HTTPException(401, "closed")
+        try:
+            out = screens.data(person_db(screen_owner(v.shown)), v.shown, today())
+        except KeyError:
+            raise HTTPException(401, "closed")
+        return {**out, "left": walls.left(v)}
+
+    @front.get("/screen/left")
+    def screen_left(request: Request):
+        v = walls.view(request.cookies.get(screens.COOKIE))
+        if not v:
+            raise HTTPException(401, "closed")
+        return JSONResponse({"left": walls.left(v)}, headers={"Cache-Control": "no-store"})
+
+    @front.post("/screen/tap")
+    def screen_tap(request: Request):
+        screen_page(request)
+        v = walls.view(request.cookies.get(screens.COOKIE), touch=True)
+        if not v:
+            raise HTTPException(401, "closed")
+        return {"left": walls.left(v)}
+
+    @front.post("/screen/close")
+    def screen_close(request: Request, response: Response):
+        screen_page(request)
+        v = walls.view(request.cookies.get(screens.COOKIE))
+        if v:
+            walls.end(v.id)
+        response.delete_cookie(screens.COOKIE, path="/screen")
+        return {"closed": True}
 
     @front.get("/")
     def index():
