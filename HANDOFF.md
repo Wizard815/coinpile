@@ -10,10 +10,10 @@ Coinpile is the money dashboard on top of Firefly III.
 
 ## Where things stand
 - Firefly III is the source of truth. Coinpile writes back only through its switches.
-- PR 3 and branch `rewards`: a look-only money page for one wall tablet, opened by FAITH with a one-use ticket. Not deployed. Wizard wants it kept out of main.
+- The look-only money page for one wall tablet (PR 3) is in `main` since 2026-12-25. Not installed. FAITH's side, which opens it, is on F.A.I.T.H branch `moneyandpoints`.
 
 ## Next steps
-- Deploy the look-only page with FAITH's `rewards` branch when Wizard asks. The steps are in the rewards note.
+- Deploy the look-only page with FAITH's `moneyandpoints` branch when Wizard asks. The steps are in the rewards note.
 - Fix FAITH's key, which Coinpile has refused since about 2026-12-21.
 
 ## Build and check
