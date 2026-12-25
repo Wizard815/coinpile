@@ -265,6 +265,31 @@ matches (`COINPILE_AUTHENTIK_GATE_SECRET`, unset = off).
   wider `family`, `friends` or `guests` tiers.
 - It starts a normal session, as a token sign-in would.
 
+### A look-only view on a wall tablet (opened by FAITH)
+
+On a shared tablet nobody signs in to Coinpile. FAITH checks that someone is
+signed in there and that the camera sees their face right then, and only then
+opens a short view of their money. Off until both of these are set:
+
+| Variable | What |
+|---|---|
+| `COINPILE_SCREEN_KEY` | A shared key, 24 characters or more (`openssl rand -hex 32`). FAITH has the same one. |
+| `COINPILE_SCREEN_PEOPLE` | Who may be shown: `person=handle`, split by `;`. Add `/account,account` to show only those accounts, for a kid's card: `wizard=alex; robin=alex/ff:12`. The person is FAITH's id. The handle is the part of their Firefly III email before the @. An account is `ff:` and the number in that account's address in Firefly III. |
+
+- It only shows: balances, this month's spending, bills, goals and the latest
+  transactions. Its cookie works on `/screen` only, so nothing else in Coinpile
+  accepts it.
+- The link works once, for one minute. The view closes after 2 minutes without
+  a tap, after 10 minutes at most, when they go back, when the screen turns off,
+  and when FAITH says so (they signed out or walked away).
+- Opening it ends any full sign-in in that browser. From then on the Authentik
+  gate never signs that browser in by itself. To undo that, clear its cookies.
+- Don't sign a shared tablet in to Authentik or Coinpile. Before the first view
+  is opened there, Coinpile can't tell it is a shared tablet.
+- With `COINPILE_PUBLIC_URL` on https, open it over https. Cookies are not kept
+  over plain http then. The tablet must reach `/screen` without an Authentik
+  login page in front.
+
 ## Banks (Plaid connector)
 
 Settings, Banks: enter the connector's address, your name there and your connector password (or the login token the connector printed for you). From then on you can see your banks, link a new one in Plaid's window, fix a bank sign-in (relink) and pull your banks now (**Pull from banks now** on Overview and Accounts: the connector asks every bank for the latest, sends it to Firefly III, then Coinpile reads Firefly III). A newly linked bank's accounts wait for the connector admin's approval before they are sent to Firefly III.

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Money (view only)</title>
+<style>
+:root{--bg:#edf1f2;--panel:#f8fafa;--line:#d5dde0;--fg:#14232b;--muted:#51626a;--teal:#17766b;--brass:#a8741a;--brass-soft:#f3e6c9;--red:#b3372f}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1a1f;--panel:#13242b;--line:#24383f;--fg:#e4eeef;--muted:#8ea4ab;--teal:#4cc2b0;--brass:#e0b052;--brass-soft:#3a2f17;--red:#f07f73;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 "Segoe UI",system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;z-index:1}
+h1{font-size:1.3rem;margin:0}h2{font-size:1.05rem;margin:0 0 8px}
+.pill{background:var(--brass-soft);border-radius:999px;padding:2px 12px;font-size:.85rem}
+.left{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+button{font:inherit;font-weight:600;min-height:48px;padding:8px 20px;border-radius:10px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#062b26}}
+:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+main{padding:16px;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start;max-width:1500px;margin:0 auto}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.wide{grid-column:1/-1}
+.big{font-size:2rem;font-weight:600;font-variant-numeric:tabular-nums}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:12px;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}
+li>span:first-child{min-width:0;overflow-wrap:anywhere}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+small{display:block;color:var(--muted)}
+progress{width:100%;accent-color:var(--teal)}
+.msg{padding:48px 16px;text-align:center;grid-column:1/-1}
+</style>
+<header><button id="back" type="button">Back to FAITH</button><h1>Money</h1><span class="pill">View only</span><span class="left" id="left"></span></header>
+<main id="main" aria-live="polite"><p class="msg">Opening…</p></main>
+<script>
+"use strict";
+// Look-only, on a shared wall tablet: nothing is stored here, and everything on the page goes away when it closes.
+const main = document.getElementById("main"), leftEl = document.getElementById("left");
+let until = 0, tapped = 0, done = false, opened = false;
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const post = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+function wipe(text) { main.replaceChildren(el("p", text, "msg")); leftEl.textContent = ""; }
+function close() { if (done) return; done = true; wipe("Closed."); if (opened) navigator.sendBeacon("/screen/close"); }
+function back() { close(); if (history.length > 1) history.back(); }
+function row(a, sub, b) { const li = el("li"), s = el("span", a); if (sub) s.append(el("small", sub)); li.append(s, el("span", b, "num")); return li; }
+function box(title, items, cls) { const s = el("section", null, cls); s.append(el("h2", title)); if (!items.length) s.append(el("p", "Nothing to show.")); else { const u = el("ul"); u.append(...items); s.append(u); } return s; }
+function stat(title, value) { const s = el("section"); s.append(el("h2", title), el("div", value, "big")); return s; }
+function show(d) {
+  const money = (n, c) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: c || d.currency }).format(n || 0); } catch { return (n || 0).toFixed(2); } };
+  const day = (s) => new Date(s + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const owed = (a) => a.kind === "credit" || a.kind === "liability";
+  const out = [];
+  if (!d.limited) out.push(stat("Net worth", money(d.net_worth)));
+  out.push(stat("Spent this month", money(d.spent)));
+  out.push(box(d.limited ? "Card" : "Accounts", d.accounts.map((a) => row(a.name, [a.institution, owed(a) ? "owed" : ""].filter(Boolean).join(", "), money(a.balance, a.currency)))));
+  if (!d.limited) {
+    out.push(box("Where it went this month", d.categories.map((c) => row(c.name, "", money(c.spent)))));
+    out.push(box("Bills in the next 14 days", d.bills.map((b) => row(b.name, day(b.date), money(b.amount)))));
+    out.push(box("Goals", d.goals.map((g) => { const li = row(g.name, `${money(g.saved)} of ${money(g.target)}`, g.target ? Math.min(100, Math.round(100 * g.saved / g.target)) + "%" : ""); return li; })));
+  }
+  out.push(box("Latest transactions", d.transactions.map((t) => row(t.name, [day(t.date), t.category, d.limited ? "" : t.account_name].filter(Boolean).join(" · "), (t.amount > 0 ? "+" : "") + money(t.amount, t.currency))), "wide"));
+  main.replaceChildren(...out);
+}
+async function load() {
+  const r = await fetch("/screen/data", { credentials: "same-origin", cache: "no-store" });
+  if (done) return;
+  if (!r.ok) throw new Error("closed");
+  const d = await r.json(); if (done) return;
+  until = Date.now() + d.left * 1000; show(d);
+}
+async function open() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("t");
+  history.replaceState(null, "", "/screen");             // the one-use link never stays in the address bar or the history
+  try {
+    if (!ticket) throw new Error("no ticket");
+    const r = await post("/screen/open", { ticket });
+    if (!r.ok) throw new Error("refused");
+    opened = true;
+    if (done) { navigator.sendBeacon("/screen/close"); return; }   // they left while it was opening
+    await load();
+  } catch { if (!done) { close(); wipe("This view is closed. Go back to FAITH, then tap Money again."); } }
+}
+document.getElementById("back").addEventListener("click", back);
+for (const ev of ["pointerdown", "keydown", "scroll"]) addEventListener(ev, () => {
+  if (done || !opened || Date.now() - tapped < 5000) return;
+  tapped = Date.now();
+  post("/screen/tap").then(async (r) => { if (!r.ok) return back(); until = Date.now() + (await r.json()).left * 1000; }).catch(() => {});
+}, { passive: true });
+setInterval(() => {
+  if (done || !until) return;
+  const left = Math.ceil((until - Date.now()) / 1000);
+  if (left <= 0) return back();
+  leftEl.textContent = left <= 30 ? `Closing in ${left}s. Tap to stay.` : "";
+}, 500);
+// FAITH can end the view too (they signed out, or walked away): notice within a few seconds.
+setInterval(() => { if (!done && opened && until) fetch("/screen/left", { credentials: "same-origin", cache: "no-store" }).then((r) => { if (r.status === 401) back(); }).catch(() => {}); }, 5000);
+addEventListener("pagehide", close);
+document.addEventListener("visibilitychange", () => { if (document.hidden) close(); });
+addEventListener("pageshow", (e) => { if (e.persisted) wipe("This view is closed. Go back to FAITH, then tap Money again."); });
+open();
+</script>
+</html>
